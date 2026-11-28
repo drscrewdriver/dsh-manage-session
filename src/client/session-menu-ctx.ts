@@ -22,6 +22,8 @@ export const CTX_MENU_DELETE_ID = 'dsh-manage-session.delete'
 export const CTX_MENU_TARGET = 'session'
 /** footer 段排位：紧随宿主 archive(600)，破坏性动作成组在最末。 */
 export const CTX_MENU_DELETE_ORDER = 700
+/** 图标 key：宿主 `contextMenu.icon` 槽已注册 `workspace.delete` = IconTrashOutlineRegular（垃圾桶）。 */
+export const CTX_MENU_DELETE_ICON_KEY = 'workspace.delete'
 /** 可见性缓存刷新周期（菜单非高频，30s 足够跟手且省往返）。 */
 const VISIBILITY_REFRESH_MS = 30_000
 
@@ -68,6 +70,7 @@ export function makeDeleteContribution(deps: CtxDeleteDeps): MenuContributionLik
       return [{
         id: 'delete',
         label: deps.t?.('menu.deleteSession') ?? '删除会话',
+        icon: { key: CTX_MENU_DELETE_ICON_KEY },
         danger: true,
         separatorBefore: true,
         afterContent: true,

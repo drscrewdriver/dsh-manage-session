@@ -45,6 +45,7 @@ describe('makeDeleteContribution（footer 段形状 + 可见性闸门）', () =>
     expect(a.afterContent).toBe(true)
     expect(a.separatorBefore).toBe(true)
     expect(a.danger).toBe(true)
+    expect(a.icon).toEqual({ key: 'workspace.delete' })
     expect(a.label).toBe('T:menu.deleteSession')
   })
   it('不可见 → resolve 返回空数组', () => {

@@ -1,5 +1,15 @@
 # Changelog / 变更日志
 
+## 2.0.31-rc.3 (2026-11-29)
+
+**新面臂补图标：删除行现与归档/置顶等行一样带垃圾桶图标。**
+
+rc.2 位置/颜色/单行都对，但行左侧无图标——因为 contextMenus 动作只认宿主 `contextMenu.icon` 槽注册的
+图标 key，不支持内联 SVG，而 rc.2 的 action 没传 `icon`。宿主已注册 `workspace.delete` = IconTrashOutlineRegular
+（垃圾桶，与宿主自身 workspace 删除动作同 key），本臂现在传 `icon:{key:'workspace.delete'}`。
+
+> 仍为 rc。需 0.2.2-rc.5 重验：删除行单条、落归档下方、带垃圾桶图标、红色 danger。
+
 ## 2.0.31-rc.2 (2026-11-29)
 
 **修复 rc.1 大回归：整个 client 半被带崩（侧栏入口/设置面/删除行全没）。**

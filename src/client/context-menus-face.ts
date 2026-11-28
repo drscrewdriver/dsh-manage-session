@@ -35,6 +35,9 @@ export interface MenuTargetLike {
 export interface MenuActionLike {
   id: string
   label?: string | (() => string)
+  /** 图标：按 key 引用宿主 `contextMenu.icon` 槽注册的图标（如 `workspace.delete` = 垃圾桶）。
+   *  不传则该行无图标（宿主不内联 SVG，只认 key）。 */
+  icon?: { key: string }
   /** 破坏性样式（宿主支持则原生渲染，不支持则忽略）。 */
   danger?: boolean
   /** 本行前插一条分隔线（与上一个 footer 动作成组，紧随 archive）。 */
