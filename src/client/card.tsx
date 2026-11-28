@@ -173,7 +173,10 @@ export function StewardSettingsCard({ t, scope }: StewardCardProps): JSX.Element
     const next = draftRef.current
     if (next === null) return
     draftRef.current = null
-    if (next === normalizeColumns(shown('columns'))) return
+    // ★ 与「宿主已存权威值」比，而不是 shown()——shown('columns') 读 pending 优先，而 sliderMove
+    //   刚把 pending.columns 设成 next，用 shown() 比会恒等 → 误判「没变化」跳过落盘（无保存无生效 bug）。
+    const authoritative = normalizeColumns(value.columns ?? DEFAULT_CONFIG.columns)
+    if (next === authoritative) return
     commit('columns', next)
   }
 
