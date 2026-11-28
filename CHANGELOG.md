@@ -1,5 +1,18 @@
 # Changelog / 变更日志
 
+## 2.0.31-rc.1 (2026-11-28)
+
+**修复新面臂判定：0.2.2-rc.5 实机反馈——旧 rc.0 在启动时出双行、重开退回老位置。**
+
+根因（宿主 asar 实测）：宿主 `registerSessionMenus` 自身用 `ctx.effect(() => ctx.contextMenus.register(...))`，
+contextMenus 是 cordis 反应式服务。rc.0 在 `apply()` 顶层做一次性 `ctx.get('contextMenus')` 快照，而宿主
+装载序不保证早于插件 → 拿到 undefined → 误走 legacy 臂（席位行在归档上方=老位置 + DOM 注入行在下方=启动双行）。
+
+- 分流改为包在 `ctx.effect` 里、用 `ctx.contextMenus` 属性访问：服务就绪时 cordis 自动重跑，切到新臂并 dispose legacy。
+- 对齐宿主注册契约：`resolve(target)` 直收 target（取 `target.sessionId`，非 `{target}`）；贡献补 `observe`；`register` 带 label 第二参。
+
+> 仍为 rc：挂 npm `rc` 标签，latest/线标签不动。需 0.2.2-rc.5 重验：删除行单条且落归档之后（新位置）。
+
 ## 2.0.31-rc.0 (2026-11-28)
 
 **预发布：侧栏会话删除入口换代——落位下移到「归档」之后，并修两处真实 bug。**

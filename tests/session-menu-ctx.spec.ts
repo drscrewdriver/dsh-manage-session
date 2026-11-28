@@ -39,7 +39,7 @@ describe('makeDeleteContribution（footer 段形状 + 可见性闸门）', () =>
     expect(c.order).toBeGreaterThan(600) // 紧随宿主 archive(600)
   })
   it('可见时解析出一条动作：afterContent/separatorBefore/danger 齐全', () => {
-    const acts = mk(true).resolve({ target: 'session-abc' })
+    const acts = mk(true).resolve({ sessionId: 'session-abc' })
     expect(acts).toHaveLength(1)
     const a = acts[0]
     expect(a.afterContent).toBe(true)
@@ -48,16 +48,21 @@ describe('makeDeleteContribution（footer 段形状 + 可见性闸门）', () =>
     expect(a.label).toBe('T:menu.deleteSession')
   })
   it('不可见 → resolve 返回空数组', () => {
-    expect(mk(false).resolve({ target: 'session-abc' })).toEqual([])
+    expect(mk(false).resolve({ sessionId: 'session-abc' })).toEqual([])
   })
   it('可见但 target 取不到 id → 空数组', () => {
-    expect(mk(true).resolve({ target: null })).toEqual([])
+    expect(mk(true).resolve(null as never)).toEqual([])
   })
   it('run 走 session-history-purge 链路（以 sessionId 调用 runDelete）', () => {
     const runDelete = vi.fn(async () => {})
-    const acts = mk(true, runDelete).resolve({ target: { id: 'session-xyz' } })
-    acts[0].run({ target: { id: 'session-xyz' } })
+    const acts = mk(true, runDelete).resolve({ sessionId: 'session-xyz' })
+    acts[0].run()
     expect(runDelete).toHaveBeenCalledWith('session-xyz')
+  })
+  it('贡献带 observe（无反应式依赖返空数组）', () => {
+    const c = mk(true)
+    expect(typeof c.observe).toBe('function')
+    expect(c.observe?.({ sessionId: 's' })).toEqual([])
   })
 })
 

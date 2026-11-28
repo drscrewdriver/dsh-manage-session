@@ -14,7 +14,7 @@
  */
 import { deleteEntryVisible } from './delete-visibility.ts'
 import { probeDeleteSwitches } from './host-api.ts'
-import type { ContextMenusFace, MenuActionLike, MenuContributionLike, MenuResolveCtx } from './context-menus-face.ts'
+import type { ContextMenusFace, MenuActionLike, MenuContributionLike, MenuTargetLike } from './context-menus-face.ts'
 
 /** 本臂注册 id（与 legacy 席位命名空间一致，同刻只有一条臂装配）。 */
 export const CTX_MENU_DELETE_ID = 'dsh-manage-session.delete'
@@ -25,11 +25,11 @@ export const CTX_MENU_DELETE_ORDER = 700
 /** 可见性缓存刷新周期（菜单非高频，30s 足够跟手且省往返）。 */
 const VISIBILITY_REFRESH_MS = 30_000
 
-/** 从宿主 target 提取会话 id（形态随版本变，防御式取值；取不到返回 undefined）。 */
-export function sessionIdFromTarget(target: unknown): string | undefined {
+/** 从宿主 target 提取会话 id（宿主 0.2.2 实测传 target.sessionId；防御式兼容其它形态）。 */
+export function sessionIdFromTarget(target: MenuTargetLike | unknown): string | undefined {
   if (typeof target === 'string') return target === '' ? undefined : target
   if (target === null || typeof target !== 'object') return undefined
-  const o = target as { id?: unknown; sessionId?: unknown; node?: { id?: unknown }; row?: { id?: unknown } }
+  const o = target as { sessionId?: unknown; id?: unknown; node?: { id?: unknown }; row?: { id?: unknown } }
   for (const cand of [o.sessionId, o.id, o.node?.id, o.row?.id]) {
     if (typeof cand === 'string' && cand !== '') return cand
   }
@@ -59,9 +59,11 @@ export function makeDeleteContribution(deps: CtxDeleteDeps): MenuContributionLik
     id: CTX_MENU_DELETE_ID,
     target: CTX_MENU_TARGET,
     order: CTX_MENU_DELETE_ORDER,
-    resolve: (ctx: MenuResolveCtx): MenuActionLike[] => {
+    // 无 cordis 反应式依赖（可见性走 HTTP 缓存探针，每次 resolve 现读）。
+    observe: () => [],
+    resolve: (target: MenuTargetLike): MenuActionLike[] => {
       if (!isVisible()) return []
-      const sid = sessionIdFromTarget(ctx?.target)
+      const sid = sessionIdFromTarget(target)
       if (sid === undefined) return []
       return [{
         id: 'delete',
@@ -117,7 +119,7 @@ export function installCtxMenuDelete(
     t: deps.t,
     runDelete,
     log: deps.log,
-  }))
+  }), 'dsh-manage-session: ctx-menu delete row')
 
   refresh()
   const timer = typeof setInterval === 'function' ? setInterval(refresh, VISIBILITY_REFRESH_MS) : undefined
