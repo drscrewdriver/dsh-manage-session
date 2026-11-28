@@ -1,0 +1,78 @@
+/**
+ * 新面臂 session-menu-ctx 单测（task_7）：锁注册形状（id/target/order 700/
+ * afterContent/separatorBefore/danger）、不可见返空数组、run 走 purge 链路、
+ * target 取 id 防御式，以及 installCtxMenuDelete 的注册/反注册装配。
+ * 组件渲染/宿主菜单落位属真机目视（checklist C1/C9），不在本套件。
+ */
+import { describe, expect, it, vi } from 'vitest'
+import {
+  CTX_MENU_DELETE_ID, CTX_MENU_DELETE_ORDER, CTX_MENU_TARGET,
+  installCtxMenuDelete, makeDeleteContribution, sessionIdFromTarget,
+} from '../src/client/session-menu-ctx.ts'
+import type { ContextMenusFace, MenuContributionLike } from '../src/client/context-menus-face.ts'
+
+describe('sessionIdFromTarget（防御式取 id）', () => {
+  it('字符串 / sessionId / id / node.id / row.id 都认；取不到返回 undefined', () => {
+    expect(sessionIdFromTarget('s-1')).toBe('s-1')
+    expect(sessionIdFromTarget({ sessionId: 's-2' })).toBe('s-2')
+    expect(sessionIdFromTarget({ id: 's-3' })).toBe('s-3')
+    expect(sessionIdFromTarget({ node: { id: 's-4' } })).toBe('s-4')
+    expect(sessionIdFromTarget({ row: { id: 's-5' } })).toBe('s-5')
+    expect(sessionIdFromTarget(null)).toBeUndefined()
+    expect(sessionIdFromTarget({})).toBeUndefined()
+    expect(sessionIdFromTarget('')).toBeUndefined()
+  })
+})
+
+describe('makeDeleteContribution（footer 段形状 + 可见性闸门）', () => {
+  const mk = (visible: boolean, runDelete = vi.fn(async () => {})) => makeDeleteContribution({
+    isVisible: () => visible,
+    runDelete,
+    t: (k) => `T:${k}`,
+  })
+
+  it('注册面：id/target/order=700', () => {
+    const c = mk(true)
+    expect(c.id).toBe(CTX_MENU_DELETE_ID)
+    expect(c.target).toBe(CTX_MENU_TARGET)
+    expect(c.order).toBe(CTX_MENU_DELETE_ORDER)
+    expect(c.order).toBeGreaterThan(600) // 紧随宿主 archive(600)
+  })
+  it('可见时解析出一条动作：afterContent/separatorBefore/danger 齐全', () => {
+    const acts = mk(true).resolve({ target: 'session-abc' })
+    expect(acts).toHaveLength(1)
+    const a = acts[0]
+    expect(a.afterContent).toBe(true)
+    expect(a.separatorBefore).toBe(true)
+    expect(a.danger).toBe(true)
+    expect(a.label).toBe('T:menu.deleteSession')
+  })
+  it('不可见 → resolve 返回空数组', () => {
+    expect(mk(false).resolve({ target: 'session-abc' })).toEqual([])
+  })
+  it('可见但 target 取不到 id → 空数组', () => {
+    expect(mk(true).resolve({ target: null })).toEqual([])
+  })
+  it('run 走 session-history-purge 链路（以 sessionId 调用 runDelete）', () => {
+    const runDelete = vi.fn(async () => {})
+    const acts = mk(true, runDelete).resolve({ target: { id: 'session-xyz' } })
+    acts[0].run({ target: { id: 'session-xyz' } })
+    expect(runDelete).toHaveBeenCalledWith('session-xyz')
+  })
+})
+
+describe('installCtxMenuDelete（注册装配 + dispose）', () => {
+  it('注册贡献、dispose 调反注册；探测异步不影响形状', () => {
+    let captured: MenuContributionLike | undefined
+    const off = vi.fn()
+    const contextMenus: ContextMenusFace = {
+      register: (c) => { captured = c; return off },
+      notify: vi.fn(),
+    }
+    const dispose = installCtxMenuDelete(contextMenus, { runDelete: async () => {} })
+    expect(captured).toBeDefined()
+    expect(captured?.order).toBe(CTX_MENU_DELETE_ORDER)
+    dispose()
+    expect(off).toHaveBeenCalledTimes(1)
+  })
+})

@@ -1,5 +1,22 @@
 # Changelog / 变更日志
 
+## 2.0.31-rc.0 (2026-11-28)
+
+**预发布：侧栏会话删除入口换代——落位下移到「归档」之后，并修两处真实 bug。**
+
+- **新面臂（contextMenus）**：宿主 ≥0.2.2-alpha.3 提供 `contextMenus` 服务时，删除行改走新注册面
+  `order:700 + afterContent:true + separatorBefore:true + danger:true`，进 footer 段紧随内置 archive(600)
+  ——这是「下移到归档之后」唯一能跨 items/children/footer 段边界的做法（调 order 挪不过去）。
+- **两臂互斥（修双行 bug）**：`apply` 期按 `ctx.get('contextMenus')` 能力探测三选一分流，同一时刻只装配
+  一条臂（新面 / legacy 席位 / DOM 注入），从根上消灭「两条删除行」竞态；注入臂另加注入后 500ms 复查自我移除兜底。
+- **修 F3 开关各管一半**：可见性统一走 `deleteEntryVisible({directDelete, historyFiles})`——需 `directDelete===true`
+  且 `historyFiles!==false` 才出现，不再出现「行渲染出来、点下去返回子域已关闭」。
+- 新增纯函数 + 类型镜像 + 单测（delete-visibility / context-menus-face / session-menu-ctx）；
+  `PENDING_TTL_MS` 1500→3000 覆盖 0.2.x 菜单慢开。
+
+> ⚠️ rc 预发布：挂 npm `rc` 标签，不动 `latest` 与任何 `dsh-*` 线标签。老宿主（0.1.7）上 `dsh.client.inject`
+> 新增 `@deepseek-ai/dsh-client-ui-context-menu` 是否致 client 半失活仍需装机实测（checklist C2）；验证通过后再晋升正式版。
+
 ## 2.0.27 (2026-11-27)
 
 **设置卡真的能改了：写路径打通 · 开关乐观回显 · 列数改滑块 · 面板设置捷径 · star 行换 v2 页脚。**

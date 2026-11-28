@@ -14,7 +14,8 @@
  * 同款（第一击上弦变红「确认删除」，第二击执行；点其它处菜单收起即解弦）。
  */
 import { createElement, useEffect, useState } from 'react'
-import { callSteward, probeDirectDelete } from './host-api.ts'
+import { callSteward, probeDeleteSwitches } from './host-api.ts'
+import { deleteEntryVisible } from './delete-visibility.ts'
 import { TRASH_ICON_SVG } from './session-menu-legacy.ts'
 
 /** 宿主菜单席位名（0.1.7+ 存在）。 */
@@ -50,8 +51,8 @@ export function StewardDeleteMenuItem(props: StewardMenuDeleteProps) {
   const openState = typeof useMenuOpenState === 'function' ? useMenuOpenState() : undefined
   useEffect(() => {
     let disposed = false
-    void probeDirectDelete()
-      .then((enabled) => { if (!disposed) setVisible(menuDeleteVisible(enabled)) })
+    void probeDeleteSwitches()
+      .then((sw) => { if (!disposed) setVisible(deleteEntryVisible(sw)) })
       .catch(() => { if (!disposed) setVisible(false) })
     return () => { disposed = true }
   }, [])

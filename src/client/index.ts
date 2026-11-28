@@ -32,6 +32,8 @@ import {
 import {
   installLegacySessionMenuDelete, makeDirectDeleteProbe, purgeSessionById,
 } from './session-menu-legacy.ts'
+import { installCtxMenuDelete } from './session-menu-ctx.ts'
+import type { ContextMenusFace } from './context-menus-face.ts'
 
 export { STEWARD_ENTRY_ID, STEWARD_SETTINGS_NAMESPACE, TAB_HEALTH }
 export { translate } from './locales.ts'
@@ -322,23 +324,39 @@ export function apply(ctx: Context): void {
     }),
   ), 'dsh-manage-session: plugins page config card')
 
-  // 侧栏会话菜单删除臂（按左侧边栏换代识别）：席位自 0.1.7 存在，本行 order=500
-  // 落末位；≤0.1.5 菜单写死无席位 → inject 静默等待，删除入口由 DOM 注入臂承担。
-  // 行可见性由组件自探针 directDelete（缺省关），非 true 不渲染。
-  slots.inject(SESSION_MENU_SEAT, () => slots.register(
-    { name: SESSION_MENU_SEAT, id: SESSION_MENU_DELETE_ID, order: SESSION_MENU_DELETE_ORDER, locale: NS },
-    StewardDeleteMenuItem,
-  ), 'dsh-manage-session: session menu delete row')
+  // 侧栏会话菜单删除面——**按宿主能力三选一，同一时刻只装配一条臂**（消灭 findings F2 双行竞态）：
+  //   ① ≥0.2.2-alpha.3：`contextMenus` 服务可用 → 新面臂（order 700 落 footer 段，紧随归档）；
+  //   ② 0.1.7–0.2.2-alpha.2：无 contextMenus、有 legacy 席位 → 席位臂（order 500，children 段末位）
+  //      + DOM 注入臂（≤0.1.5 无席位时兜底；注入后 500ms 复查，席位行若后到会自我移除）。
+  // 可见性统一走 deleteEntryVisible（directDelete && historyFiles，F3 修）。
+  // 说明：新面臂靠 ctx.get('contextMenus') 软探测分流，不 value-import 宿主包；
+  // package.json 的 dsh.client.inject 追加该包仅为现代线打包可见性，老线 inject 缺席的
+  // 失活风险由 checklist C2 实机验证（本轮只过本地门禁，未跑实机）。
+  const ctxMenus = ctx.get('contextMenus') as ContextMenusFace | undefined
+  const hasCtxMenus = typeof ctxMenus?.register === 'function'
+  if (ctxMenus !== undefined && hasCtxMenus) {
+    ctx.effect(() => installCtxMenuDelete(ctxMenus, {
+      t: (key) => translate((locale as { bind?: (n: string) => CardTranslate } | undefined)?.bind?.(NS), key as Parameters<typeof translate>[1]),
+      runDelete: purgeSessionById,
+      log: (msg) => { console.warn(`[dsh-manage-session] ${msg}`) },
+    }), 'dsh-manage-session: ctx-menu delete arm')
+  } else {
+    // legacy 席位臂（0.1.7+ 存在席位；老线 inject 静默等待、不落行）。
+    slots.inject(SESSION_MENU_SEAT, () => slots.register(
+      { name: SESSION_MENU_SEAT, id: SESSION_MENU_DELETE_ID, order: SESSION_MENU_DELETE_ORDER, locale: NS },
+      StewardDeleteMenuItem,
+    ), 'dsh-manage-session: session menu delete row')
 
-  // 老线（≤0.1.5）菜单无席位——DOM 注入臂补上删除行。
-  if (typeof document !== 'undefined') {
-    const probe = makeDirectDeleteProbe()
-    ctx.effect(() => installLegacySessionMenuDelete({
-      doc: document,
-      purge: purgeSessionById,
-      isEnabled: probe,
-      lang: () => (typeof navigator !== 'undefined' ? navigator.language : undefined),
-    }), 'dsh-manage-session: legacy session menu delete injector')
+    // 老线（≤0.1.5）菜单无席位——DOM 注入臂补上删除行（现代线席位行已带标记，注入臂 dedup）。
+    if (typeof document !== 'undefined') {
+      const probe = makeDirectDeleteProbe()
+      ctx.effect(() => installLegacySessionMenuDelete({
+        doc: document,
+        purge: purgeSessionById,
+        isEnabled: probe,
+        lang: () => (typeof navigator !== 'undefined' ? navigator.language : undefined),
+      }), 'dsh-manage-session: legacy session menu delete injector')
+    }
   }
 
   // 家族节宿主选举（次优先级）：宿主 dsh-thinking-levels 缺席时顶上「起子插件

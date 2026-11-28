@@ -6,7 +6,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  extractSessionIdFromFiber, hasStewardDelete, hideSidebarRowsFor, resolveLabels, STEWARD_MENU_DELETE_ATTR,
+  extractSessionIdFromFiber, hasStewardDelete, hideSidebarRowsFor, pruneDuplicateDeleteRow,
+  resolveLabels, STEWARD_MENU_DELETE_ATTR,
 } from '../src/client/session-menu-legacy.ts'
 
 /** 造一个带 fiber 键的 treeitem 行对象（closest 返回自身）；跨用例共享引用。 */
@@ -97,5 +98,31 @@ describe('hideSidebarRowsFor', () => {
     const a = rowWith('session-x')
     const b = rowWith('session-x')
     expect(hideSidebarRowsFor(fakeDoc([a, b]), 'session-x')).toBe(2)
+  })
+})
+
+describe('pruneDuplicateDeleteRow（task_9 双行自我移除）', () => {
+  /** 造一个含 n 条删除标记行的伪菜单容器 + 一个可移除的自身行。 */
+  function fakeMenu(n: number) {
+    const removed: boolean[] = []
+    const self = { isConnected: true, remove: () => { removed.push(true) } }
+    const menu = { querySelectorAll: () => Array.from({ length: n }, () => ({})) }
+    return { menu, self, removed }
+  }
+  it('发现 ≥2 行时移除本注入行', () => {
+    const { menu, self, removed } = fakeMenu(2)
+    expect(pruneDuplicateDeleteRow(menu, self)).toBe(true)
+    expect(removed).toHaveLength(1)
+  })
+  it('只有 1 行（本注入行）→ 不动', () => {
+    const { menu, self, removed } = fakeMenu(1)
+    expect(pruneDuplicateDeleteRow(menu, self)).toBe(false)
+    expect(removed).toHaveLength(0)
+  })
+  it('自身已断开 / 无 querySelector → 不抛、不移除', () => {
+    const { menu, self } = fakeMenu(2)
+    expect(pruneDuplicateDeleteRow(menu, { isConnected: false, remove: () => {} })).toBe(false)
+    expect(pruneDuplicateDeleteRow({} as never, self)).toBe(false)
+    expect(pruneDuplicateDeleteRow(null, self)).toBe(false)
   })
 })
