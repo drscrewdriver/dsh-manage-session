@@ -325,39 +325,66 @@ export function apply(ctx: Context): void {
   ), 'dsh-manage-session: plugins page config card')
 
   // 侧栏会话菜单删除面——**按宿主能力三选一，同一时刻只装配一条臂**（消灭 findings F2 双行竞态）：
-  //   ① ≥0.2.2-alpha.3：`contextMenus` 服务可用 → 新面臂（order 700 落 footer 段，紧随归档）；
-  //   ② 0.1.7–0.2.2-alpha.2：无 contextMenus、有 legacy 席位 → 席位臂（order 500，children 段末位）
-  //      + DOM 注入臂（≤0.1.5 无席位时兜底；注入后 500ms 复查，席位行若后到会自我移除）。
+  //   ① contextMenus 服务可用（≥0.2.2-alpha.3）→ 新面臂（order 700 落 footer 段，紧随归档）；
+  //   ② 否则 legacy 席位臂（0.1.7+，children 段末位）+ DOM 注入臂（≤0.1.5 兜底）。
   // 可见性统一走 deleteEntryVisible（directDelete && historyFiles，F3 修）。
-  // ★ 分流必须包在 ctx.effect 里、用 `ctx.contextMenus` 属性访问（宿主 asar 实测：
-  //   registerSessionMenus 自身即 ctx.effect(() => ctx.contextMenus.register(...))）。
-  //   宿主装载序不保证早于插件——若 apply 顶层一次性 ctx.get 快照会拿到 undefined 误走 legacy（0.2.2-rc.5 实测踩坑）。
-  //   ctx.effect 内访问 ctx.contextMenus 会登记依赖，服务就绪时 cordis 自动重跑本 effect，切到新臂并 dispose legacy。
+  // ★ 读服务只用 `ctx.get('contextMenus')`（try/catch 兜底），绝不属性访问 `ctx.contextMenus`——
+  //   插件未声明该服务，属性访问会 throw 带崩整个 client 实例（rc.1 实机踩坑）。
+  // ★ 宿主装载序不保证 ui-context-menu 早于本插件：ctx.get 首读可能 undefined，且 cordis 对
+  //   「从未 provide 的服务」未必登记依赖（isolate symbol 尚不存在）。故 legacy 先挂保证可用，
+  //   再有界轮询 ctx.get（300ms × ≤40 ≈ 12s），contextMenus 一旦就绪即 dispose legacy 切新臂。
   ctx.effect(() => {
-    const ctxMenus = (ctx as { contextMenus?: ContextMenusFace }).contextMenus
-    if (ctxMenus !== undefined && typeof ctxMenus.register === 'function') {
-      return installCtxMenuDelete(ctxMenus, {
-        t: (key) => translate((locale as { bind?: (n: string) => CardTranslate } | undefined)?.bind?.(NS), key as Parameters<typeof translate>[1]),
-        runDelete: purgeSessionById,
-        log: (msg) => { console.warn(`[dsh-manage-session] ${msg}`) },
-      })
+    const readCtxMenus = (): ContextMenusFace | undefined => {
+      try { return ctx.get('contextMenus') as ContextMenusFace | undefined } catch { return undefined }
     }
-    // legacy 席位臂（0.1.7+ 存在席位；老线 inject 静默等待、不落行）。
-    const offSeat = slots.inject(SESSION_MENU_SEAT, () => slots.register(
-      { name: SESSION_MENU_SEAT, id: SESSION_MENU_DELETE_ID, order: SESSION_MENU_DELETE_ORDER, locale: NS },
-      StewardDeleteMenuItem,
-    ), 'dsh-manage-session: session menu delete row')
-    // 老线（≤0.1.5）菜单无席位——DOM 注入臂补上删除行（现代线席位行已带标记，注入臂 dedup + 500ms 自我复查）。
-    let offInject: (() => void) | undefined
-    if (typeof document !== 'undefined') {
-      offInject = installLegacySessionMenuDelete({
-        doc: document,
-        purge: purgeSessionById,
-        isEnabled: makeDirectDeleteProbe(),
-        lang: () => (typeof navigator !== 'undefined' ? navigator.language : undefined),
-      })
+    const mountNew = (cm: ContextMenusFace): (() => void) => installCtxMenuDelete(cm, {
+      t: (key) => translate((locale as { bind?: (n: string) => CardTranslate } | undefined)?.bind?.(NS), key as Parameters<typeof translate>[1]),
+      runDelete: purgeSessionById,
+      log: (msg) => { console.warn(`[dsh-manage-session] ${msg}`) },
+    })
+    const mountLegacy = (): (() => void) => {
+      const offSeat = slots.inject(SESSION_MENU_SEAT, () => slots.register(
+        { name: SESSION_MENU_SEAT, id: SESSION_MENU_DELETE_ID, order: SESSION_MENU_DELETE_ORDER, locale: NS },
+        StewardDeleteMenuItem,
+      ), 'dsh-manage-session: session menu delete row')
+      let offInject: (() => void) | undefined
+      if (typeof document !== 'undefined') {
+        offInject = installLegacySessionMenuDelete({
+          doc: document,
+          purge: purgeSessionById,
+          isEnabled: makeDirectDeleteProbe(),
+          lang: () => (typeof navigator !== 'undefined' ? navigator.language : undefined),
+        })
+      }
+      return () => { offSeat(); offInject?.() }
     }
-    return () => { offSeat(); offInject?.() }
+
+    const cm0 = readCtxMenus()
+    if (cm0 !== undefined && typeof cm0.register === 'function') return mountNew(cm0)
+
+    // 未就绪：先挂 legacy（保证不崩、可用），再有界轮询切新臂。
+    let offLegacy: () => void = mountLegacy()
+    let offNew: (() => void) | undefined
+    let disposed = false
+    let tries = 0
+    const timer = typeof setInterval === 'function' ? setInterval(() => {
+      if (disposed) return
+      const cm = readCtxMenus()
+      if (cm !== undefined && typeof cm.register === 'function') {
+        disposed = true
+        clearInterval(timer)
+        offLegacy(); offLegacy = () => {}
+        offNew = mountNew(cm)
+      } else if (++tries > 40) {
+        disposed = true
+        clearInterval(timer) // 老宿主：永久留 legacy
+      }
+    }, 300) : undefined
+    return () => {
+      disposed = true
+      if (timer !== undefined) clearInterval(timer)
+      offLegacy(); offNew?.()
+    }
   }, 'dsh-manage-session: session menu delete arm')
 
   // 家族节宿主选举（次优先级）：宿主 dsh-thinking-levels 缺席时顶上「起子插件

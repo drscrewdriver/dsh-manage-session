@@ -1,5 +1,19 @@
 # Changelog / 变更日志
 
+## 2.0.31-rc.2 (2026-11-29)
+
+**修复 rc.1 大回归：整个 client 半被带崩（侧栏入口/设置面/删除行全没）。**
+
+根因（cordis 源码实测）：rc.1 分流里用了 **属性访问 `ctx.contextMenus`**。本插件未把 contextMenus 声明进自己
+ props 作用域，对未声明服务做属性访问会 **throw** → effect 抛错 → 整个 client 实例被卸载。rc.0 用
+`ctx.get('contextMenus')`（未提供时返回 undefined、不抛）所以不崩，只是没包进 effect 不反应式。
+
+- 读服务改回 `ctx.get('contextMenus')` + try/catch 兑底，绝不属性访问。
+- 因宿主装载序不保证 ui-context-menu 早于本插件、且 cordis 对「从未 provide 的服务」未必登记依赖：先挂 legacy
+  保证可用，再有界轮询 ctx.get（300ms×≤40≈12s），contextMenus 就绪即 dispose legacy 切新臂（footer/新位置）。
+
+> 仍为 rc：挂 npm `rc` 标签，latest/线标签不动。需 0.2.2-rc.5 重验：client 半正常（侧栏/设置都在）且删除行单条落归档之后。
+
 ## 2.0.31-rc.1 (2026-11-28)
 
 **修复新面臂判定：0.2.2-rc.5 实机反馈——旧 rc.0 在启动时出双行、重开退回老位置。**
