@@ -1,5 +1,19 @@
 # Changelog / 变更日志
 
+## 2.0.31 (2026-11-29)
+
+**侧栏会话删除入口跨版本落位换代：现代宿主下移到「归档」之后，并修两处真实 bug。**
+
+- **新面臂（contextMenus）**：宿主 ≥0.2.2-alpha.3 提供 `contextMenus` 服务时，删除行走新注册面
+  `order:700 + afterContent + separatorBefore + danger + icon:{key:'workspace.delete'}`，落 footer 段紧随归档。
+- **三臂互斥（修双行 bug）**：`apply` 期按能力探测三选一分流（新面 / legacy 席位 / DOM 注入），同一时刻只装配一条臂；
+  分流包在 `ctx.effect` 内用 `ctx.get('contextMenus')`（安全不抛）+ 有界轮询兑底装载序，服务就绪即切新臂并 dispose legacy。
+- **修 F3 开关各管一半**：可见性统一走 `deleteEntryVisible({directDelete, historyFiles})`，不再出现「行渲染、点下去子域已关」。
+- 老宿主（0.1.7–0.2.2-alpha.2 / ≤0.1.5）保留 legacy 席位臂 + DOM 注入臂（注入后 500ms 复查自我移除防双行）；`PENDING_TTL_MS` 1500→3000。
+- 新增纯函数/类型镜像/单测（delete-visibility / context-menus-face / session-menu-ctx）。
+
+> 经 0.2.2-rc.5 实机验证（rc.0→rc.3 四轮）：删除行单条、落归档下方、带垃圾桶图标、红色 danger。
+
 ## 2.0.31-rc.3 (2026-11-29)
 
 **新面臂补图标：删除行现与归档/置顶等行一样带垃圾桶图标。**
