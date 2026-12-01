@@ -13,7 +13,7 @@
  * （settingsScope.bind 是数据死路，见 bridge-scope.ts）；配置写入同链路。
  */
 import type { Context } from 'cordis'
-import { createElement, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import { createElement, useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
 import type { ServiceGetter } from './session-actions.ts'
 import {
   DEFAULT_CONFIG,
@@ -393,33 +393,43 @@ export function apply(ctx: Context): void {
   const familyTabsHooks = makeFamilyTabsHooks(slots)
   ctx.effect(() => {
     let claimed: unknown
-    const timer = setTimeout(() => {
-      if (slots.entries('settings.section').some(e => e.options.id === FAMILY_SECTION_ID)) return
-      try {
-        claimed = slots.register({
-          name: 'settings.section',
-          id: FAMILY_SECTION_ID,
-          order: 40,
-          // 兜底宿主档（=50）：必须大于任何正牌 owner（TL 无=0、guard=10），
-          // 与 brief-sidebar/browser-cdp/tidy-display/mcp-registry 同桶。缺省 0 会占住
-          // owner 档，同档竞争时直接抛错而不是按「最低者渲染」被遮蔽。
-          priority: 50,
-          label: () => translate((locale as { bind?: (n: string) => CardTranslate } | undefined)?.bind?.(NS), 'family.title'),
-          locale: NS,
-          inject: () => ({
-            hooks: { tabs: familyTabsHooks },
-            // 接管时本插件既是 owner 又是成员：自宣 dsh-family.tab 不触发自身 inject（账本恒无本卡），
-            // 故本卡内联直挂（ownId/renderOwn）。scope 走 bound（apply 级原生/桥两轨兜底）。
-            ownId: STEWARD_ENTRY_ID,
-            renderOwn: () => createElement(StewardSettingsCard, { scope: bound as StewardCardScope }),
-          }),
-          children: { [FAMILY_CHILD_KEY]: { kind: 'list', scope: 'root' } },
-        }, StewardFamilySection)
-      } catch {
-        // 并发接管竞争落败（或设置壳未声明席位）：胜出方的节服务整个家族。
-      }
-    }, FAMILY_HOST_GRACE_MS)
-    return () => { clearTimeout(timer); if (typeof claimed === 'function') (claimed as () => void)() }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // 闸门：等 settings.section 真正被声明后再计时。裸 register 不进触发管线，
+    // entry.inject 不解 → 注入面为空 → 组件读不到账本舱而崩（对齐 session-guard 4.1.7）。
+    const offGate = slots.inject('settings.section', () => {
+      timer = setTimeout(() => {
+        if (slots.entries('settings.section').some(e => e.options.id === FAMILY_SECTION_ID)) return
+        try {
+          claimed = slots.register({
+            name: 'settings.section',
+            id: FAMILY_SECTION_ID,
+            order: 40,
+            // 兜底宿主档（=50）：必须大于任何正牌 owner（TL 无=0、guard=10），
+            // 与 brief-sidebar/browser-cdp/tidy-display/mcp-registry 同桶。缺省 0 会占住
+            // owner 档，同档竞争时直接抛错而不是按「最低者渲染」被遮蔽。
+            priority: 50,
+            label: () => translate((locale as { bind?: (n: string) => CardTranslate } | undefined)?.bind?.(NS), 'family.title'),
+            locale: NS,
+            inject: () => ({
+              hooks: { tabs: familyTabsHooks },
+              // 接管时本插件既是 owner 又是成员：自宣 dsh-family.tab 不触发自身 inject（账本恒无本卡），
+              // 故本卡内联直挂（ownId/renderOwn）。scope 走 bound（apply 级原生/桥两轨兜底）。
+              ownId: STEWARD_ENTRY_ID,
+              renderOwn: () => createElement(StewardSettingsCard, { scope: bound as StewardCardScope }),
+            }),
+            children: { [FAMILY_CHILD_KEY]: { kind: 'list', scope: 'root' } },
+          }, StewardFamilySection)
+        } catch {
+          // 并发接管竞争落败（或设置壳未声明席位）：胜出方的节服务整个家族。
+        }
+      }, FAMILY_HOST_GRACE_MS)
+      return () => { clearTimeout(timer) }
+    }, 'dsh-manage-session: family fallback host')
+    return () => {
+      offGate()
+      if (timer !== undefined) clearTimeout(timer)
+      if (typeof claimed === 'function') (claimed as () => void)()
+    }
   }, 'dsh-manage-session: family fallback host')
 }
 
@@ -470,14 +480,29 @@ interface FamilyTabEntry {
   label: string
 }
 
+/** 稳定空引用：宿主约定 getSnapshot 在两次变化之间返回同一引用，`?? []` 每次新数组会触发无谓重渲。 */
+const NO_FAMILY_TABS: readonly FamilyTabEntry[] = []
+
 /** 家族节接管组件：把 `dsh-family.tab` 账本里的每张贡献卡按 order 渲染；接管态本插件 own 卡内联直挂。 */
 function StewardFamilySection(props: {
-  renderSlot: (key: string, owner?: object, opts?: { only?: string; fallback?: unknown }) => unknown
-  hooks: { tabs: { getSnapshot: () => readonly FamilyTabEntry[]; subscribe: (listener: () => void) => () => void } }
+  /** ≤0.1.5 壳不传该 prop，故可选；缺省时成员行渲染 null 而不是抛错。 */
+  renderSlot?: (key: string, owner?: object, opts?: { only?: string; fallback?: unknown }) => unknown
+  /** 正路：宿主把 inject 面的 `hooks` 保留舱剥掉、按 `use<Name>` 重绑（`hooks.tabs` → `useTabs`）。 */
+  useTabs?: <S>(selector: (value: readonly FamilyTabEntry[]) => S) => S
+  /** 防御位：未被宿主转换时的原始账本投影（实测各代壳都会转换走 useTabs）。 */
+  hooks?: { tabs: { getSnapshot: () => readonly FamilyTabEntry[]; subscribe: (listener: () => void) => () => void } }
   renderOwn?: () => ReactNode
   ownId?: string
 }): ReactElement {
-  const tabs = useSyncExternalStore(props.hooks.tabs.subscribe, props.hooks.tabs.getSnapshot)
+  const raw = props.hooks?.tabs
+  // 账本读取：useTabs 舱优先；raw 投影走 React 订阅兜底。face 选择每代固定，
+  // 两条路径的 hook 数不同但同实例内次序恒定。
+  const [polled, setPolled] = useState<readonly FamilyTabEntry[]>(() => raw?.getSnapshot() ?? NO_FAMILY_TABS)
+  useEffect(() => {
+    if (props.useTabs !== undefined || raw === undefined) return
+    return raw.subscribe(() => setPolled(raw.getSnapshot()))
+  }, [props.useTabs, raw])
+  const tabs = props.useTabs !== undefined ? props.useTabs(value => value) : polled
   // 接管时本插件既是 owner 又是成员：自宣 dsh-family.tab 不触发自身 inject（账本恒无本卡），
   // 故本卡作 OWN 行内联直挂、其余走账本；已在账本则去重。对齐 thinking-levels OWN_TAB_ID。
   const ownId = props.ownId ?? '__own__'
@@ -488,7 +513,9 @@ function StewardFamilySection(props: {
     ...rows.map(row => createElement('div', { key: row.id },
       props.renderOwn && row.id === ownId
         ? props.renderOwn() as ReactElement
-        : props.renderSlot(FAMILY_CHILD_KEY, {}, { only: row.id, fallback: null }) as ReactElement,
+        : props.renderSlot !== undefined
+          ? props.renderSlot(FAMILY_CHILD_KEY, {}, { only: row.id, fallback: null }) as ReactElement
+          : null,
     )),
   )
 }
