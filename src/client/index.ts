@@ -400,6 +400,10 @@ export function apply(ctx: Context): void {
           name: 'settings.section',
           id: FAMILY_SECTION_ID,
           order: 40,
+          // 兜底宿主档（=50）：必须大于任何正牌 owner（TL 无=0、guard=10），
+          // 与 brief-sidebar/browser-cdp/tidy-display/mcp-registry 同桶。缺省 0 会占住
+          // owner 档，同档竞争时直接抛错而不是按「最低者渲染」被遮蔽。
+          priority: 50,
           label: () => translate((locale as { bind?: (n: string) => CardTranslate } | undefined)?.bind?.(NS), 'family.title'),
           locale: NS,
           inject: () => ({
