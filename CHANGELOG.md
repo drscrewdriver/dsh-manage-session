@@ -1,5 +1,16 @@
 # Changelog / 变更日志
 
+## 2.0.33 (2026-12-01)
+
+**修复：接管家族设置节时 priority 落在错误档位（owner 档 0 而非兜底档 50）。**
+
+本插件是 `family-rank` 表里 rank 3 的兜底宿主，但接管 `settings.section`（id `dsh-family`）时未写
+`priority`，取宿主缺省值 0 —— 那是正牌 owner（dsh-thinking-levels）专用的档位。同档竞争时宿主会
+直接抛「already has an entry at priority 0」，而不是按「同 cell 最低者渲染」让 owner 遮蔽本行；
+与 brief-sidebar / browser-cdp / tidy-display / mcp-registry 四个同类兜底宿主的 50 档也不一致。
+
+现补 `priority: 50` 对齐兜底档。权重表见 <https://github.com/drscrewdriver/dsh-family-rank>。
+
 ## 2.0.32 (2026-11-29)
 
 **修复：设置面「显示列数」滑块拖动后不保存、不生效。**
