@@ -1,5 +1,27 @@
 # Changelog / 变更日志
 
+## 2.0.34 (2026-12-01)
+
+**修复 #2：未装 dsh-thinking-levels / dsh-session-guard 时「起子插件设置」面板空白。**
+
+两处根因，必须同批修：
+
+1. **接管注册是裸 `slots.register`**（未经 `slots.inject('settings.section', …)` 闸门）。裸注册不进槽位触发
+   管线，`entry.inject` 不被解析 → 注入面为空。宿主 `packages/client/AGENTS.md` 明写「a bare `slots.register`
+   into an undeclared slot remains an error」。现改为闸门内注册：等 `settings.section` 真正声明后再起宽限
+   计时，清理时同时释放闸门与已注册条目。
+2. **组件直读 `props.hooks.tabs`**。`hooks` 是注册者私有的**保留舱**：宿主 `InjectFace` 按设计用 `Omit`
+   把它剥掉、按 `use<Name>` 重绑成 `useTabs` prop，所以组件拿到的 `hooks` 恒为 `undefined` →
+   `props.hooks.tabs` 抛 TypeError → 整节渲染中断、面板空白且无错误提示。现改读 `props.useTabs` 舱，
+   保留 `props.hooks?.tabs` 作未转换壳的兜底。
+
+顺带把 `renderSlot` 改为可选 prop（≤0.1.5 壳不传时渲染 `null` 而非抛错），并补源码结构钉
+`tests/family-hooks-compartment.spec.ts` 防复发。
+
+> 该缺陷自 0.4.8（2026-09-29）起每个版本都在；多数用户不复现是因为 TL / guard 在场时先坐位、本插件让位，
+> 接管分支根本不执行。**2.0.33 只修了 priority 档位，未触及这两处根因。** 同一 bug 已在
+> dsh-session-guard 4.1.7（2026-10-07）以同构方案修复。
+
 ## 2.0.33 (2026-12-01)
 
 **修复：接管家族设置节时 priority 落在错误档位（owner 档 0 而非兜底档 50）。**
