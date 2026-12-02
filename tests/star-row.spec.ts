@@ -1,13 +1,13 @@
 /**
- * star-row 副本行为契约（S 档，v3 页脚版式）。
+ * star-row 副本行为契约（S 档，v4 页脚版式）。
  *
  * 副本本身由 `_tools/star-row/sync.mjs` 生成（漂移由 `sync.mjs --check` 把门），
  * 这里锁的是**行为**：两行页脚 = 行1（版本 · 短问句 · ⭐ star · [我已支持]）+ 行2（💬 issue）；
- * 只有按「我已支持」才写 v3.supported 键并收敛；⭐ / 💬 仅跳转不收敛；
- * 语言随 documentElement.lang 前缀切换。
+ * 三个动作统一是描边胶囊（`.dsh-star-btn`）；只有按「我已支持」才写 v4.supported 键并收敛；
+ * ⭐ / 💬 仅跳转不收敛；语言随 documentElement.lang 前缀切换。
  *
- * v3 与 v2 的区别（2026-11-28 真源改版）：v2 点任一链接即自动收敛（误点丢提示）；
- * v3 改为显式确认钮才收敛，旧键 v2.dismissed / .dismissed 加载即清、不迁值。
+ * v4 与 v3 的区别：视觉上把 ⭐ / 💬 两个纯链接也描边成胶囊；键换代 v4.supported，
+ * 旧键 v4.supported / v2.dismissed / .dismissed 加载即清、不迁值（每代换键是既有规矩）。
  */
 import { describe, expect, it, beforeEach } from 'vitest'
 import { mountStarRow } from '../src/client/star-row-copy.ts'
@@ -80,7 +80,7 @@ const ISSUES = REPO + '/issues/new'
 
 /** 按类名在子树里找一个元素（v2 的动作是链接，不是按钮）。 */
 function byClass(row: StubEl, cls: string): StubEl | undefined {
-  if (row.className === cls) return row
+  if (row.className.split(/\s+/).includes(cls)) return row
   for (const child of row.children) {
     const hit = byClass(child, cls)
     if (hit !== undefined) return hit
@@ -125,8 +125,9 @@ describe('star-row 副本（S 档 v3 页脚）', () => {
     // 两个动作链接都指向正确地址且新标签页打开
     expect(flat).toContainEqual({ href: REPO, target: '_blank', rel: 'noopener noreferrer' })
     expect(flat).toContainEqual({ href: ISSUES, target: '_blank', rel: 'noopener noreferrer' })
-    // v3 的确认控件是文字按钮 dsh-star-support；v1 的 ★/× 钮仍不得出现
+    // v4：⭐ / 「我已支持」/ 💬 三个动作统一描边胶囊；v1 的 ★/× 钮仍不得出现
     expect(byClass(row, 'dsh-star-support')).not.toBeUndefined()
+    expect(byClass(row, 'dsh-star-btn')).not.toBeUndefined()
     expect(byClass(row, 'dsh-star-cta')).toBeUndefined()
     expect(byClass(row, 'dsh-star-hide')).toBeUndefined()
   })
@@ -155,7 +156,7 @@ describe('star-row 副本（S 档 v3 页脚）', () => {
     star.click()                       // 真 DOM 里锚点 click 即打开新标签页
     expect(opened).toContainEqual({ href: REPO, target: '_blank' })
     expect(host.children[0]!.className).toBe('dsh-star-foot')
-    expect(store.get('dsh.star.manage-session.v3.supported')).toBeUndefined()
+    expect(store.get('dsh.star.manage-session.v4.supported')).toBeUndefined()
     expect(store.get('dsh.star.manage-session.v2.dismissed')).toBeUndefined()
   })
 
@@ -168,17 +169,17 @@ describe('star-row 副本（S 档 v3 页脚）', () => {
     issue.click()
     expect(opened).toContainEqual({ href: ISSUES, target: '_blank' })
     expect(host.children[0]!.className).toBe('dsh-star-foot')
-    expect(store.get('dsh.star.manage-session.v3.supported')).toBeUndefined()
+    expect(store.get('dsh.star.manage-session.v4.supported')).toBeUndefined()
   })
 
-  it('按「我已支持」才收敛：写 v3.supported 并换成仓库地址 + 💬 issue 的收敛态', () => {
+  it('按「我已支持」才收敛：写 v4.supported 并换成仓库地址 + 💬 issue 的收敛态', () => {
     fakeDocument('zh-CN')
     const host = new StubEl('div')
     const row = mountStarRow() as unknown as StubEl
     host.appendChild(row)
     const support = byClass(row, 'dsh-star-support')!
     support.onclick!({ prevented: false, stopped: false, preventDefault() {}, stopPropagation() {} })
-    expect(store.get('dsh.star.manage-session.v3.supported')).toBe('1')
+    expect(store.get('dsh.star.manage-session.v4.supported')).toBe('1')
     const box = host.children[0]!
     expect(box.className).toBe('dsh-star-foot-collapsed')
     const text = JSON.stringify(flatten(box))
@@ -189,7 +190,7 @@ describe('star-row 副本（S 档 v3 页脚）', () => {
   })
 
   it('已支持态：直接给收敛态（仓库地址 + issue，无问句无确认钮）', () => {
-    store.set('dsh.star.manage-session.v3.supported', '1')
+    store.set('dsh.star.manage-session.v4.supported', '1')
     fakeDocument('zh-CN')
     const row = mountStarRow() as unknown as StubEl
     expect(row.className).toBe('dsh-star-foot-collapsed')
@@ -200,12 +201,14 @@ describe('star-row 副本（S 档 v3 页脚）', () => {
     expect(byClass(row, 'dsh-star-support')).toBeUndefined()
   })
 
-  it('旧键（v2 误点自动收敛的脏数据）不生效：读到即清、不迁值，升级后重见提示', () => {
+  it('旧键（v3 确认 + v2 误点自动收敛的脏数据）不生效：读到即清、不迁值，升级后重见提示', () => {
+    store.set('dsh.star.manage-session.v3.supported', '1')
     store.set('dsh.star.manage-session.dismissed', '1')
     store.set('dsh.star.manage-session.v2.dismissed', '1')
     fakeDocument('zh-CN')
     const row = mountStarRow() as unknown as StubEl
     expect(row.className).toBe('dsh-star-foot')
+    expect(store.get('dsh.star.manage-session.v3.supported')).toBeUndefined()
     expect(store.get('dsh.star.manage-session.dismissed')).toBeUndefined()
     expect(store.get('dsh.star.manage-session.v2.dismissed')).toBeUndefined()
   })
