@@ -26,9 +26,15 @@ import { fileURLToPath } from 'node:url'
 import {
   DEFAULT_CONFIG,
   STEWARD_API_PREFIX,
+  STEWARD_PLUGIN_VERSION,
   STEWARD_SETTINGS_NAMESPACE,
   type StewardConfig,
 } from './config.ts'
+import {
+  SESSION_DELETION_PROVIDER_SERVICE,
+  createSessionDeletionProvider,
+  type SessionDeletionProviderDeps,
+} from './host/deletion/provider.ts'
 import { archiveHistory, listHistory, pruneHistory, storagePathsFor } from './host/history/archive.ts'
 import { listFavorites, setFavoriteState } from './host/history/favorites.ts'
 import type { StewardRegistryFace } from './host/history/archive-source.ts'
@@ -1427,10 +1433,10 @@ export function apply(ctx: Context, config: Partial<StewardConfig> = {}): void {
   // 双名回退链：a.2 起宿主服务 webRuntime 更名 webStartup；能力探测不分派，两代宿主通吃。
   const webRuntime = (ctx as unknown as { webStartup?: StewardWebRuntime }).webStartup
     ?? ctx.get?.("webRuntime") as StewardWebRuntime | undefined
-  if (webServer === undefined || webRuntime === undefined) {
-    log('webServer / webStartup(webRuntime) 不可用：不注册路由')
-    return
-  }
+  // 没有 web 面也**不早退**：删除 provider 是原生 App（dsh-go 桥）走的服务面，
+  // 与 fenced 路由无关，缺 webServer 的装配（headless/TUI）也该把它挂出来。
+  const webReady = webServer !== undefined && webRuntime !== undefined
+  if (!webReady) log('webServer / webStartup(webRuntime) 不可用：不注册路由')
 
   let ownerIndex: ReturnType<typeof buildProjectionOwnerIndex> | undefined
   const attributor = (projection: string): { projection?: string; package?: string } | undefined => {
@@ -1463,6 +1469,12 @@ export function apply(ctx: Context, config: Partial<StewardConfig> = {}): void {
   const registry = (): StewardRegistryFace | undefined =>
     ctx.get('workspaceRegistry') as StewardRegistryFace | undefined
 
+  // 持久墓碑 / 标题 memo：provider 与运行时共享同一实例（单一真源，
+  // 否则 provider 删掉的会话在管理台上还会被 stale 行拉回来）。
+  const tombstoneFile = tombstonePathFor(defaultTombstoneDir())
+  const tombstones = latestTombstones(tombstoneFile)
+  const titles = new TitleMemo()
+
   // Legacy 设置桥（≤0.1.5）：同步建 holder，桥面在 ctx.inject(['settings'])
   // 回调里咬合（0.1.7+ 无 register → 永远空桥 = describe 只读投影）。
   const settingsBridge: BridgeState = installLegacySettingsBridge(ctx)
@@ -1481,10 +1493,90 @@ export function apply(ctx: Context, config: Partial<StewardConfig> = {}): void {
     // apply 时一次性取值会让晚挂载的宿主永远 undefined）。
     sessionQuery: () => ctx.get('sessionQuery') as SwitchSessionQuery | undefined,
     // 标题 memo：5 min TTL，批量处置成功后主动失效（见 handleMethod 的写路）。
-    titles: new TitleMemo(),
+    titles,
     // 持久墓碑：deleted 隐藏、pending-cleanup 露出；冷复用探针在 catalog 侧执行。
-    tombstones: latestTombstones(tombstonePathFor(defaultTombstoneDir())),
-    tombstoneFile: tombstonePathFor(defaultTombstoneDir()),
+    tombstones,
+    tombstoneFile: tombstoneFile,
+  }
+
+  // ── 会话删除 provider（dsh-go 桥 fallback 契约）─────────────────
+  // dsh-go 的「删除会话」只认补丁版引擎六个服务上的版本哨兵，插件插不进那条
+  // 链路；能被它接住的唯一位置是这份具名服务。契约见
+  // `src/host/deletion/provider.ts` 文件头（version===1 / available / delete）。
+  //
+  // 注册与 webServer 无关：原生 App 走它自己的桥，不走本插件的 fenced 路由。
+  // 物理删除**复用面板同一条链路**（归档 → 剥活会话 → 删实体/记账 → 墓碑），
+  // 差别只在 provider 多一道严格准入：活跃/排程拒绝而不是强停。
+  const removeOneSession = async (sessionId: string): Promise<{ skipped?: boolean }> => {
+    const mem = registry() as (StewardRegistryFace & {
+      archiveSession?: (id: string, options?: { stopActivity?: boolean }) => Promise<void>
+      deleteSession?: (id: string) => Promise<{ ok: boolean; skipped?: boolean; error?: string }>
+    }) | undefined
+    // ① 归档（不传 stopActivity）：活跃会话由宿主准入拒绝，provider 语义下
+    //    这个拒绝要原样冒泡成 session-active，而不是替调用方掐断工作。
+    if (typeof mem?.archiveSession === 'function') await mem.archiveSession(sessionId)
+    // ② 剥掉本进程的活会话，否则目录没了、列表里还留着无标题孤儿。
+    await forgetLiveSession(runtime, sessionId)
+    // ③ 存在性：实体账或会话列表任一命中即存在，都没有才算 not-found。
+    if (locateSessionUsage([sessionId], resolvedHome).get(sessionId) === undefined) {
+      try {
+        const listed = await (ctx.get('sessionQuery') as
+          | { listSessions?: () => Promise<{ header?: { id?: string } }[]> }
+          | undefined)?.listSessions?.()
+        if ((listed ?? []).some((record) => record?.header?.id === sessionId) !== true) return { skipped: true }
+      } catch { /* 列表查不到不否认存在，交给删除路径自己判定 */ }
+    }
+    // ④ 物理删除：官方注册表没有 deleteSession（子类已撤编），走文件路径。
+    if (typeof mem?.deleteSession === 'function') {
+      const outcome = await mem.deleteSession(sessionId)
+      if (outcome?.skipped === true) return { skipped: true }
+      if (outcome?.ok !== true) throw new Error(outcome?.error ?? '删除失败')
+      return {}
+    }
+    const purged = purgeHistory(
+      { sessionIds: [sessionId] },
+      log,
+      { dshHome: resolvedHome, searchPaths: storagePathsFor(resolvedHome) },
+    )
+    if (purged.ok !== true) throw new Error(purged.error ?? '删除失败')
+    return {}
+  }
+
+  const deletionProvider = createSessionDeletionProvider({
+    ctx: ctx as unknown as SessionDeletionProviderDeps['ctx'],
+    remove: removeOneSession,
+    // 物理删除面总是可用（文件兜底不依赖官方注册表能力）。
+    canDelete: () => true,
+    log,
+    tombstones: tombstones as unknown as SessionDeletionProviderDeps['tombstones'],
+    appendTombstones: (records) => {
+      appendTombstoneRecords(records as RetiredTombstone[], { dir: dirname(tombstoneFile), log })
+    },
+    invalidateTitles: (ids) => titles.invalidate(ids),
+    identities: async () => {
+      const identities = new Map<string, { createdAt?: number; cwd?: string }>()
+      try {
+        const query = ctx.get('sessionQuery') as
+          | { listSessions?: () => Promise<{ header?: { id?: string; createdAt?: number; cwd?: string } }[]> }
+          | undefined
+        const listed = await query?.listSessions?.()
+        for (const record of listed ?? []) {
+          const header = record?.header
+          if (typeof header?.id !== 'string') continue
+          identities.set(header.id, { createdAt: header.createdAt, cwd: header.cwd })
+        }
+      } catch { /* 身份拿不到不影响删除，墓碑留空身份即可 */ }
+      return identities
+    },
+    remains: (sessionId) => locateSessionUsage([sessionId], resolvedHome).get(sessionId),
+  }, { name: 'dsh-manage-session', version: STEWARD_PLUGIN_VERSION })
+  try {
+    ;(ctx as unknown as { provide?: (name: string, value: unknown) => unknown })
+      .provide?.(SESSION_DELETION_PROVIDER_SERVICE, deletionProvider)
+    log(`会话删除 provider 已注册（${SESSION_DELETION_PROVIDER_SERVICE}）`)
+  } catch (err) {
+    // 注册失败不能连累管理台：面板路径不依赖它。
+    log(`会话删除 provider 注册失败：${String(err instanceof Error ? err.message : err)}`)
   }
 
   // ── dsh-tui 终端面：`/sessions` ────────────────────────────────
@@ -1507,8 +1599,8 @@ export function apply(ctx: Context, config: Partial<StewardConfig> = {}): void {
     registerSessionsCommand(scope, { list: () => listSessions(runtime), readAnchor })
   })
 
-  // ── 管家子域路由。
-  ctx.effect(() => webServer.register({
+  // ── 管家子域路由（只在有 web 面的装配注册；provider 不走这条）。
+  if (webReady) ctx.effect(() => webServer.register({
     kind: 'prefix',
     path: STEWARD_API_PREFIX,
     handler: async (req: IncomingMessage, res: ServerResponse) => {

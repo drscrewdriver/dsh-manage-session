@@ -49,3 +49,11 @@ export const STEWARD_ENTRY_ID = 'dsh-manage-session'
 
 /** host 路由前缀（管理 + 体检，方法名一律 `session-*`）。 */
 export const STEWARD_API_PREFIX = '/manage-session/api'
+/**
+ * 本插件版本（与 package.json / dsh.plugin.json 同值）。
+ *
+ * 为什么不用 `import pkg from '../package.json'`：tsdown 的 dts 面会把 JSON
+ * import 摊平成 `typeof import`，产物类型里带出一串无用形状；而且版本位是
+ * 发版时人手确认的字段，单测里比对一次比隐式内联更能拦住漂移。
+ */
+export const STEWARD_PLUGIN_VERSION = '2.1.0'

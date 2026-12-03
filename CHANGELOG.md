@@ -1,5 +1,35 @@
 # Changelog / 变更日志
 
+## 2.1.0 (2026-12-03)
+
+**新增：会话删除 provider —— 让 dsh-go 的「删除会话」在插件侧有落点。**
+
+dsh-go 的删除不是插件接口：桥 `runtime/bridge/dsh-go-bridge/lib/session-deletion.js`
+只认补丁版引擎六个服务上的版本哨兵（`dshGoDeletionVersion`），且
+`process.platform === "win32"` 直接短路。结果是原生 App 里入口在、能力不在。
+本版把物理删除链路包成一份具名宿主服务 `sessionDeletionProvider`（`version === 1`），
+供桥或其上游 fallback 探测：
+
+- `available()`：删除面是否在位，**不看平台**（Windows 能否删是 dsh-go 的策略，
+  不是本插件的能力事实）；
+- `delete(sessionId)`：先问宿主 `workspace/session-activity` 瀑布，有排程 → `session-related`，
+  其它活动 → `session-active`，**拒绝而不是替调用方强停会话**；探针本身失败 → `failed`
+  （无法证明空闲就不做破坏性操作）；写者占用 → `writer-held`；未知会话 → `not-found`。
+
+物理删除复用面板同一条链路（归档 → 剥活会话 → 删实体/记账 → 墓碑），差别只在准入：
+面板路径保持"活跃会话先停再删"（用户亲手点的清理），provider 路径改成拒绝。
+
+配套改动：
+- `apply()` 不再因缺 `webServer` 早退：provider 与 fenced 路由无关，headless/TUI 装配也要挂；
+  路由注册单独由 `webReady` 守卫。
+- 墓碑与标题 memo 提升为 apply 级单一实例，provider 与管理台共用（否则 provider 删掉的
+  会话会被管理台的 stale 行拉回来）。
+- 测试：`tests/session-deletion-provider.spec.ts` 覆盖六码映射、探针失败、实体残留、
+  非法 id，并钉住 `STEWARD_PLUGIN_VERSION` 与 package.json 一致。
+
+> 上游侧还需要一处约 20 行的 fallback（桥在内置补丁缺席时探该服务）。补丁草案见
+> `.agents/plans/dsh-go-session-deletion-provider/`，是否提交由人拍板。
+
 ## 2.0.34 (2026-12-01)
 
 **修复 #2：未装 dsh-thinking-levels / dsh-session-guard 时「起子插件设置」面板空白。**
