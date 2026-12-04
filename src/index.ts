@@ -35,6 +35,11 @@ import {
   createSessionDeletionProvider,
   type SessionDeletionProviderDeps,
 } from './host/deletion/provider.ts'
+import {
+  SESSION_DELETION_PROVIDERS_SERVICE,
+  attachSessionDeletionProvider,
+  type ProviderRegistryHost,
+} from './host/deletion/registry.ts'
 import { archiveHistory, listHistory, pruneHistory, storagePathsFor } from './host/history/archive.ts'
 import { listFavorites, setFavoriteState } from './host/history/favorites.ts'
 import type { StewardRegistryFace } from './host/history/archive-source.ts'
@@ -1570,13 +1575,22 @@ export function apply(ctx: Context, config: Partial<StewardConfig> = {}): void {
     },
     remains: (sessionId) => locateSessionUsage([sessionId], resolvedHome).get(sessionId),
   }, { name: 'dsh-manage-session', version: STEWARD_PLUGIN_VERSION })
+  // 双通道注册：共享注册表（多 provider）是主路径，单名服务是旧桥的兼容面。
+  // 两处都失败也不抛 —— 面板与体检不依赖删除 provider。
+  const providerHost = ctx as unknown as ProviderRegistryHost
+  if (attachSessionDeletionProvider(providerHost, deletionProvider)) {
+    log(`会话删除 provider 已登记（${SESSION_DELETION_PROVIDERS_SERVICE}）`)
+  } else {
+    log(`会话删除 provider 未能登记到共享注册表（${SESSION_DELETION_PROVIDERS_SERVICE}）`)
+  }
   try {
     ;(ctx as unknown as { provide?: (name: string, value: unknown) => unknown })
       .provide?.(SESSION_DELETION_PROVIDER_SERVICE, deletionProvider)
     log(`会话删除 provider 已注册（${SESSION_DELETION_PROVIDER_SERVICE}）`)
   } catch (err) {
-    // 注册失败不能连累管理台：面板路径不依赖它。
-    log(`会话删除 provider 注册失败：${String(err instanceof Error ? err.message : err)}`)
+    // 名字已被别的实现占用（cordis 不允许重复 provide）：共享注册表已经覆盖，
+    // 这里只是少了旧桥的兜底入口，不算错误。
+    log(`单名服务 ${SESSION_DELETION_PROVIDER_SERVICE} 未注册：${String(err instanceof Error ? err.message : err)}`)
   }
 
   // ── dsh-tui 终端面：`/sessions` ────────────────────────────────

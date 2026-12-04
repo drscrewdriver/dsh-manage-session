@@ -9,6 +9,11 @@ import {
   type RetiredTombstoneLike,
   type SessionDeletionProviderDeps,
 } from '../src/host/deletion/provider.ts'
+import {
+  SESSION_DELETION_PROVIDERS_VERSION,
+  asSessionDeletionProviders,
+  attachSessionDeletionProvider,
+} from '../src/host/deletion/registry.ts'
 import { STEWARD_PLUGIN_VERSION } from '../src/config.ts'
 
 /** 造一个最小的 provider 环境；`activity` 为 `undefined` 表示宿主没有瀑布面。 */
@@ -164,5 +169,57 @@ describe('会话删除 provider 契约（dsh-go 桥 fallback）', () => {
   it('available() 不看平台（Windows 由 dsh-go 自己短路）', async () => {
     const h = harness()
     expect(await h.provider.available()).toBe(true)
+  })
+})
+
+describe('会话删除 provider 共享注册表（多实现，不独占）', () => {
+  const face = (name: string) => ({
+    version: SESSION_DELETION_PROVIDERS_VERSION,
+    implementation: { name, version: 'test' },
+    async available() { return true },
+    async delete() {},
+  })
+
+  it('没有注册表时自建一份，并把 provider 放进去', () => {
+    let provided: unknown
+    const host = { get: () => undefined, provide: (_name: string, value: unknown) => { provided = value } }
+    expect(attachSessionDeletionProvider(host, face('a'))).toBe(true)
+    const registry = asSessionDeletionProviders(provided)!
+    expect(registry.version).toBe(1)
+    expect(registry.list().map((entry) => entry.implementation?.name)).toEqual(['a'])
+  })
+
+  it('已有别人的表时只追加，不替换它的形状', () => {
+    const other = face('other')
+    let provided: unknown
+    const host = { get: () => ({ version: 1, list: () => [other], register: (p: any) => { host.list.push(p); return () => {} } }), provide: () => { provided = true } } as any
+    host.list = [other]
+    expect(attachSessionDeletionProvider(host, face('mine'))).toBe(true)
+    expect(host.list.map((entry: any) => entry.implementation.name)).toEqual(['other', 'mine'])
+    expect(provided).toBeUndefined() // 没抢名字
+  })
+
+  it('只读注册表（没有 register）如实返回失败，不抛也不顶掉', () => {
+    const host = { get: () => ({ version: 1, list: () => [] }), provide: () => { throw new Error('已占用') } }
+    expect(attachSessionDeletionProvider(host, face('a'))).toBe(false)
+  })
+
+  it('provide 竞态被别的插件抢先时，重新读表并追加', () => {
+    const other = face('other')
+    const table = { version: 1, list: () => [other], register: (p: any) => { table.list = () => [other, p]; return () => {} } }
+    let calls = 0
+    const host = {
+      get: () => (calls++ === 0 ? undefined : table),
+      provide: () => { throw new Error('已由另一个 fiber 提供') },
+    }
+    expect(attachSessionDeletionProvider(host, face('mine'))).toBe(true)
+    expect(table.list().map((entry: any) => entry.implementation.name)).toEqual(['other', 'mine'])
+  })
+
+  it('协议版本不符的表不被当成注册表', () => {
+    expect(asSessionDeletionProviders({ version: 2, list: () => [] })).toBeUndefined()
+    expect(asSessionDeletionProviders({ version: 1 })).toBeUndefined()
+    expect(asSessionDeletionProviders(null)).toBeUndefined()
+    expect(asSessionDeletionProviders('x')).toBeUndefined()
   })
 })

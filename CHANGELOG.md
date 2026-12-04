@@ -1,5 +1,24 @@
 # Changelog / 变更日志
 
+## 2.1.1 (2026-12-04)
+
+**新增：共享 provider 注册表 —— 删除能力不再由单个实现独占。**
+
+2.1.0 只提供单名服务 `sessionDeletionProvider`，桥那边"谁先注册谁独占"。上游桥改成聚合发现后，
+本版把注册面补齐：
+
+- 新增 `sessionDeletionProviders` 注册表（`{ version: 1, list(), register() }`），本实现作为第一个
+  条目挂进去；别的插件可以 `register()` 追加，**不抢占、不替换别人的表**；
+- 单名服务 `sessionDeletionProvider` 继续提供（旧桥/旧分支的兼容面）；名字被别的实现占用时
+  只记日志，不视为失败；
+- `provide` 竞态（另一个插件刚建好表）走"重新读表再追加"，不覆盖。
+
+桥侧配对语义（`runtime/bridge/dsh-go-bridge/lib/session-deletion.js`）：内置补丁优先；插件 provider
+按顺序问 `available()` 与可选的 `handles(sessionId)`；**只有 `unavailable` 才降级到下一个**，
+其余拒绝码是结论，原样返回。
+
+测试：`tests/session-deletion-provider.spec.ts` 增至 20 例（注册表自建/追加/只读/竞态/版本不符）。
+
 ## 2.1.0 (2026-12-03)
 
 **新增：会话删除 provider —— 让 dsh-go 的「删除会话」在插件侧有落点。**
