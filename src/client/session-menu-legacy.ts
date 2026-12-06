@@ -14,7 +14,8 @@
  * 纪律：全程 best-effort、任何异常吞掉绝不影响宿主；仅在 directDelete=true 时
  * 注入（缺省关，破坏性入口不默认铺开）。fiber 取 id 失败即放弃该行（不伪造）。
  */
-import { callSteward, probeDirectDelete } from './host-api.ts'
+import { callSteward, probeDeleteSwitches } from './host-api.ts'
+import { deleteEntryVisible } from './delete-visibility.ts'
 import { dictionaries, type LocaleKey } from './locales.ts'
 
 /** dedup 标记（与 session-menu.tsx 席位行同串）。 */
@@ -33,8 +34,31 @@ export const TRASH_ICON_SVG =
 /** 图标槽内联样式（对齐宿主 .itemIcon：16×16 inline-flex flex:none）。 */
 export const ICON_SLOT_STYLE = 'display:inline-flex;flex:none;width:16px;height:16px;align-items:center'
 
-/** 锚点点击 → 菜单出现的有效窗口（超时视为陈旧、不注入）。 */
-const PENDING_TTL_MS = 1500
+/**
+ * 锚点点击 → 菜单出现的有效窗口（超时视为陈旧、不注入）。
+ * 0.2.x 的 Menu 有过渡动画（首次打开 + 服务慢时渲染可晚于 1500ms，findings F5），
+ * 故放宽到 3000ms 覆盖菜单慢开场景。
+ */
+const PENDING_TTL_MS = 3000
+
+/** 注入后复查延迟：给同刻并行的 legacy 席位行一点渲染时间再判双行。 */
+const DUP_PRUNE_MS = 500
+
+/**
+ * 双行自我移除（task_9）：注入后复查 `[data-steward-menu-delete]`，若发现菜单里
+ * 已有 ≥2 条删除行（legacy 席位臂随后渲染出来了）则移除**本注入行**，让席位臂胜出。
+ * 抽成纯函数便于单测（不依赖真实 setTimeout/DOM）。返回是否移除了本行。
+ */
+export function pruneDuplicateDeleteRow(
+  menuEl: { querySelectorAll?: (s: string) => ArrayLike<unknown> } | null | undefined,
+  self: { remove?: () => void; isConnected?: boolean },
+): boolean {
+  if (menuEl === null || menuEl === undefined || typeof menuEl.querySelectorAll !== 'function') return false
+  if (typeof self.remove !== 'function' || self.isConnected === false) return false
+  const rows = menuEl.querySelectorAll(`[${STEWARD_MENU_DELETE_ATTR}]`)
+  if (rows != null && rows.length > 1) { self.remove(); return true }
+  return false
+}
 
 /** 删除行文案（从字典解析，缺省回退 zh）。 */
 export interface DeleteLabels {
@@ -143,6 +167,7 @@ export function installLegacySessionMenuDelete(deps: LegacyMenuInjectDeps): () =
       // 即便误取到 sessionId 也只是无菜单出现、pending 自然过期。
       const sid = extractSessionIdFromFiber(btn)
       if (sid !== undefined) pending = { sessionId: sid, at: Date.now() }
+      else deps.log?.('fiber id extract failed')
     } catch (err) { deps.log?.(`anchor click extract failed: ${String(err)}`) }
   }
 
@@ -184,6 +209,10 @@ export function installLegacySessionMenuDelete(deps: LegacyMenuInjectDeps): () =
     })
     menuEl.appendChild(row)
     anchored.add(menuEl)
+    // 注入后复查（task_9）：若 legacy 席位行随后也渲染出第二行，移除本注入行。
+    if (typeof setTimeout === 'function') {
+      setTimeout(() => { try { pruneDuplicateDeleteRow(menuEl, row) } catch { /* 复查尽力 */ } }, DUP_PRUNE_MS)
+    }
   }
 
   const tryInject = (): void => {
@@ -225,7 +254,11 @@ export function installLegacySessionMenuDelete(deps: LegacyMenuInjectDeps): () =
   }
 }
 
-/** directDelete 探针（缓存 30s）——注入器与外部共用一份。 */
+/**
+ * 删除入口可见探针（缓存 30s）——注入器与外部共用一份。
+ * F3 修：不再只看 directDelete，而是 `deleteEntryVisible` 同时校
+ * `directDelete === true` 且 `historyFiles !== false`，与新老两臂统一口径。
+ */
 export function makeDirectDeleteProbe(): () => Promise<boolean> {
   let cached = false
   let at = 0
@@ -233,7 +266,7 @@ export function makeDirectDeleteProbe(): () => Promise<boolean> {
     if (Date.now() - at < 30_000) return cached
     at = Date.now()
     try {
-      cached = (await probeDirectDelete()) === true
+      cached = deleteEntryVisible(await probeDeleteSwitches())
     } catch {
       cached = false
     }

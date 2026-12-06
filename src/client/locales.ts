@@ -33,6 +33,8 @@ export const zh = {
   'panel.tab.cleanup': '清理',
   'panel.tab.manage': '管理',
   'panel.close': '关闭',
+  'panel.settings': '设置',
+  'panel.settings.hint': '设置 → 插件 → dsh-manage-session',
   'panel.untitled': '（无标题）',
 
   'history.loading': '正在读取归档列表…',
@@ -112,6 +114,10 @@ export const zh = {
   'health.ago.minutes': '{n} 分钟前',
   'health.ago.hours': '{n} 小时前',
   'health.ago.days': '{n} 天前',
+  'card.columns': '每行会话数',
+  'card.columns.desc': '1 列用大卡显示：标题更大，信息与动作常显。',
+  'card.columns.value': '{n} 列',
+  'card.saveFailed': '写入未生效：宿主拒绝了这次修改（已回滚）。',
 } as const
 
 /** English dictionary (same keys). */
@@ -138,6 +144,8 @@ export const en: Record<LocaleKey, string> = {
   'panel.tab.cleanup': 'Cleanup',
   'panel.tab.manage': 'Manage',
   'panel.close': 'Close',
+  'panel.settings': 'Settings',
+  'panel.settings.hint': 'Settings → Plugins → dsh-manage-session',
   'panel.untitled': '(untitled)',
 
   'history.loading': 'Loading archived sessions…',
@@ -212,6 +220,10 @@ export const en: Record<LocaleKey, string> = {
   'health.ago.minutes': '{n} min ago',
   'health.ago.hours': '{n} h ago',
   'health.ago.days': '{n} d ago',
+  'card.columns': 'Sessions per row',
+  'card.columns.desc': '1 column uses the large-card layout: bigger title, meta and actions always visible.',
+  'card.columns.value': '{n} columns',
+  'card.saveFailed': 'Not saved: the host rejected this change (rolled back).',
 }
 
 /** 日本語辞書（zh のキー集合に対し完全性を検査）。 */
@@ -235,6 +247,8 @@ export const ja: Partial<Record<LocaleKey, string>> = {
   'panel.tab.history': '老人ホーム',
   'panel.tab.health': '健診',
   'panel.close': '閉じる',
+  'panel.settings': '設定',
+  'panel.settings.hint': '設定 → プラグイン → dsh-manage-session',
   'panel.untitled': '（無題）',
   'history.loading': 'アーカイブ一覧を読み込んでいます…',
   'history.empty': 'アーカイブ集合は空です。',
@@ -304,6 +318,10 @@ export const ja: Partial<Record<LocaleKey, string>> = {
   'health.ago.minutes': '{n} 分前',
   'health.ago.hours': '{n} 時間前',
   'health.ago.days': '{n} 日前',
+  'card.columns': '1 行あたりのセッション数',
+  'card.columns.desc': '1 列は大きいカード表示：タイトル拡大、情報と操作を常時表示。',
+  'card.columns.value': '{n} 列',
+  'card.saveFailed': '保存できませんでした：ホストが変更を拒否しました（元に戻しました）。',
 }
 
 /** 한국어 사전 (zh 키 집합에 대해 완전성 검사). */
@@ -327,6 +345,8 @@ export const ko: Partial<Record<LocaleKey, string>> = {
   'panel.tab.history': '요양소',
   'panel.tab.health': '진료',
   'panel.close': '닫기',
+  'panel.settings': '설정',
+  'panel.settings.hint': '설정 → 플러그인 → dsh-manage-session',
   'panel.untitled': '(제목 없음)',
   'history.loading': '아카이브 목록을 읽는 중…',
   'history.empty': '아카이브 집합이 비어 있습니다.',
@@ -396,6 +416,10 @@ export const ko: Partial<Record<LocaleKey, string>> = {
   'health.ago.minutes': '{n}분 전',
   'health.ago.hours': '{n}시간 전',
   'health.ago.days': '{n}일 전',
+  'card.columns': '행당 세션 수',
+  'card.columns.desc': '1열은 큰 카드로 표시: 제목 확대, 정보와 동작 상시 표시.',
+  'card.columns.value': '{n}열',
+  'card.saveFailed': '저장되지 않았습니다. 호스트가 변경을 거부했습니다(되돌렸습니다).',
 }
 
 /** Dictionnaire français, vérifié complet contre le jeu de clés zh. */
@@ -419,6 +443,8 @@ export const fr: Partial<Record<LocaleKey, string>> = {
   'panel.tab.history': 'Maison de retraite',
   'panel.tab.health': 'Examen',
   'panel.close': 'Fermer',
+  'panel.settings': 'Réglages',
+  'panel.settings.hint': 'Réglages → Extensions → dsh-manage-session',
   'panel.untitled': '(sans titre)',
   'history.loading': 'Lecture de la liste des archives…',
   'history.empty': 'L’ensemble des archives est vide.',
@@ -488,6 +514,10 @@ export const fr: Partial<Record<LocaleKey, string>> = {
   'health.ago.minutes': 'il y a {n} min',
   'health.ago.hours': 'il y a {n} h',
   'health.ago.days': 'il y a {n} j',
+  'card.columns': 'Sessions par ligne',
+  'card.columns.desc': '1 colonne = grande carte : titre plus grand, infos et actions toujours visibles.',
+  'card.columns.value': '{n} colonnes',
+  'card.saveFailed': 'Non enregistré\u00a0: l\u2019hôte a refusé cette modification (annulée).',
 }
 
 /** Deutsches Wörterbuch, vollständig gegen den zh-Schlüsselsatz geprüft. */
@@ -511,6 +541,8 @@ export const de: Partial<Record<LocaleKey, string>> = {
   'panel.tab.history': 'Altersheim',
   'panel.tab.health': 'Untersuchung',
   'panel.close': 'Schließen',
+  'panel.settings': 'Einstellungen',
+  'panel.settings.hint': 'Einstellungen → Plugins → dsh-manage-session',
   'panel.untitled': '(ohne Titel)',
   'history.loading': 'Archivliste wird gelesen…',
   'history.empty': 'Die Archivmenge ist leer.',
@@ -580,6 +612,10 @@ export const de: Partial<Record<LocaleKey, string>> = {
   'health.ago.minutes': 'vor {n} Min',
   'health.ago.hours': 'vor {n} Std',
   'health.ago.days': 'vor {n} Tg',
+  'card.columns': 'Sitzungen pro Zeile',
+  'card.columns.desc': '1 Spalte = große Karte: größerer Titel, Infos und Aktionen immer sichtbar.',
+  'card.columns.value': '{n} Spalten',
+  'card.saveFailed': 'Nicht gespeichert: Der Host hat die Änderung abgelehnt (zurückgesetzt).',
 }
 
 /** Dizionario italiano, verificato completo contro l'insieme di chiavi zh. */
@@ -603,6 +639,8 @@ export const it: Partial<Record<LocaleKey, string>> = {
   'panel.tab.history': 'Casa di riposo',
   'panel.tab.health': 'Visita',
   'panel.close': 'Chiudi',
+  'panel.settings': 'Impostazioni',
+  'panel.settings.hint': 'Impostazioni → Plugin → dsh-manage-session',
   'panel.untitled': '(senza titolo)',
   'history.loading': 'Lettura dell’elenco degli archivi…',
   'history.empty': 'L’insieme degli archivi è vuoto.',
@@ -672,6 +710,10 @@ export const it: Partial<Record<LocaleKey, string>> = {
   'health.ago.minutes': '{n} min fa',
   'health.ago.hours': '{n} h fa',
   'health.ago.days': '{n} g fa',
+  'card.columns': 'Sessioni per riga',
+  'card.columns.desc': '1 colonna = scheda grande: titolo più grande, info e azioni sempre visibili.',
+  'card.columns.value': '{n} colonne',
+  'card.saveFailed': 'Non salvato\u00a0: l\u2019host ha rifiutato la modifica (annullata).',
 }
 
 /** Русский словарь, проверен на полноту по набору ключей zh. */
@@ -695,6 +737,8 @@ export const ru: Partial<Record<LocaleKey, string>> = {
   'panel.tab.history': 'Пансионат',
   'panel.tab.health': 'Осмотр',
   'panel.close': 'Закрыть',
+  'panel.settings': 'Настройки',
+  'panel.settings.hint': 'Настройки → Плагины → dsh-manage-session',
   'panel.untitled': '(без названия)',
   'history.loading': 'Чтение списка архивов…',
   'history.empty': 'Множество архивов пусто.',
@@ -764,6 +808,10 @@ export const ru: Partial<Record<LocaleKey, string>> = {
   'health.ago.minutes': '{n} мин назад',
   'health.ago.hours': '{n} ч назад',
   'health.ago.days': '{n} дн назад',
+  'card.columns': 'Сессий в строке',
+  'card.columns.desc': '1 колонка = крупная карточка: крупнее заголовок, информация и действия всегда видны.',
+  'card.columns.value': '{n} столбцов',
+  'card.saveFailed': 'Не сохранено: хост отклонил изменение (откат выполнен).',
 }
 
 /** Diccionario español, verificado completo contra el conjunto de claves zh. */
@@ -787,6 +835,8 @@ export const es: Partial<Record<LocaleKey, string>> = {
   'panel.tab.history': 'Residencia',
   'panel.tab.health': 'Revisión',
   'panel.close': 'Cerrar',
+  'panel.settings': 'Ajustes',
+  'panel.settings.hint': 'Ajustes → Complementos → dsh-manage-session',
   'panel.untitled': '(sin título)',
   'history.loading': 'Leyendo la lista de archivos…',
   'history.empty': 'El conjunto de archivos está vacío.',
@@ -856,6 +906,10 @@ export const es: Partial<Record<LocaleKey, string>> = {
   'health.ago.minutes': 'hace {n} min',
   'health.ago.hours': 'hace {n} h',
   'health.ago.days': 'hace {n} d',
+  'card.columns': 'Sesiones por fila',
+  'card.columns.desc': '1 columna = tarjeta grande: título mayor, información y acciones siempre visibles.',
+  'card.columns.value': '{n} columnas',
+  'card.saveFailed': 'No guardado: el host rechazó este cambio (revertido).',
 }
 
 export const pt: Partial<Record<LocaleKey, string>> = {
@@ -878,6 +932,8 @@ export const pt: Partial<Record<LocaleKey, string>> = {
   "panel.tab.history": "Residência",
   "panel.tab.health": "Revisão",
   "panel.close": "Fechar",
+  "panel.settings": "Configurações",
+  "panel.settings.hint": "Configurações → Plugin → dsh-manage-session",
   "panel.untitled": "(sem título)",
   "history.loading": "Lendo a lista de arquivos…",
   "history.empty": "O conjunto de arquivos está vazio.",
@@ -947,6 +1003,10 @@ export const pt: Partial<Record<LocaleKey, string>> = {
   "health.ago.minutes": "há {n} min",
   "health.ago.hours": "há {n} h",
   "health.ago.days": "há {n} d",
+  'card.columns': 'Sessões por linha',
+  'card.columns.desc': '1 coluna = cartão grande: título maior, informações e ações sempre visíveis.',
+  'card.columns.value': '{n} colunas',
+  'card.saveFailed': 'Não salvo: o host recusou esta alteração (revertida).',
 }
 
 

@@ -23,6 +23,13 @@ export interface StewardConfig {
    * **缺省关**——破坏性入口不默认铺开；管理端批量删除不受本开关限制。
    */
   directDelete?: boolean
+  /**
+   * 每行显示几个会话（1–6，缺省 3 = 升级前观感）。
+   *
+   * 存的是**用户意图**；窄窗口下由 `resolveColumns` 降档（<760px 强制 1 列，
+   * <1180px 最多 2 列），所以这里不做范围外的语义约束。
+   */
+  columns?: number
 }
 
 /** 缺省值。 */
@@ -31,6 +38,7 @@ export const DEFAULT_CONFIG: Required<StewardConfig> = {
   historyFiles: true,
   healthCheck: true,
   directDelete: false,
+  columns: 3,
 }
 
 /** host 半身注册的设置命名空间（与 src/index.ts 保持一致）。 */
@@ -41,3 +49,11 @@ export const STEWARD_ENTRY_ID = 'dsh-manage-session'
 
 /** host 路由前缀（管理 + 体检，方法名一律 `session-*`）。 */
 export const STEWARD_API_PREFIX = '/manage-session/api'
+/**
+ * 本插件版本（与 package.json / dsh.plugin.json 同值）。
+ *
+ * 为什么不用 `import pkg from '../package.json'`：tsdown 的 dts 面会把 JSON
+ * import 摊平成 `typeof import`，产物类型里带出一串无用形状；而且版本位是
+ * 发版时人手确认的字段，单测里比对一次比隐式内联更能拦住漂移。
+ */
+export const STEWARD_PLUGIN_VERSION = '2.1.1'

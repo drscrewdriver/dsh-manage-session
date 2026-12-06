@@ -13,7 +13,8 @@
  * （settingsScope.bind 是数据死路，见 bridge-scope.ts）；配置写入同链路。
  */
 import type { Context } from 'cordis'
-import { createElement, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import { createElement, useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import type { ServiceGetter } from './session-actions.ts'
 import {
   DEFAULT_CONFIG,
   STEWARD_ENTRY_ID,
@@ -31,6 +32,8 @@ import {
 import {
   installLegacySessionMenuDelete, makeDirectDeleteProbe, purgeSessionById,
 } from './session-menu-legacy.ts'
+import { installCtxMenuDelete } from './session-menu-ctx.ts'
+import type { ContextMenusFace } from './context-menus-face.ts'
 
 export { STEWARD_ENTRY_ID, STEWARD_SETTINGS_NAMESPACE, TAB_HEALTH }
 export { translate } from './locales.ts'
@@ -177,6 +180,12 @@ function injectStyles(): () => void {
 .dms_toggleKnob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s ease}
 .dms_toggleOn .dms_toggleTrack{background:var(--dsw-alias-button-primary-fill,#3f63d8)}
 .dms_toggleOn .dms_toggleKnob{left:18px}
+/* 列数滑块（2026-11-26 用户定标：1–6 六档按钮改滑块） */
+.dms_sliderBox{display:inline-flex;align-items:center;gap:8px;flex:none}
+.dms_slider{width:124px;height:18px;accent-color:var(--dsw-alias-button-primary-fill,#3f63d8);cursor:pointer;background:transparent}
+.dms_slider:disabled{cursor:default;opacity:.45}
+.dms_sliderVal{min-width:12px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary,#6b7280)}
+.dms_setFail{font-size:12px;line-height:18px;margin-top:6px;padding:5px 9px;border-radius:8px;color:#b91c1c;background:rgba(220,38,38,.10);border:1px solid rgba(220,38,38,.28)}
 `
   document.head.appendChild(style)
   return () => { style.remove() }
@@ -226,6 +235,9 @@ export function apply(ctx: Context): void {
     } catch { /* 布局服务缺席：保持现状 */ }
   }
 
+  // services getter：动作层惰性读官方服务，不缓存副本。
+  const services: ServiceGetter = (name: string) => ctx.get(name)
+
   // 管理台行点击打开会话：**先退页 → 下一帧导航**，全程不抛错（失败回原因，面板就地提示）。
   // 导航服务惰性取：应用序早于导航模块。
   const openSession: OpenSessionFn = (
@@ -250,11 +262,11 @@ export function apply(ctx: Context): void {
       const topReady = rowSeat && mainSeat
       if (topReady && topOff === undefined) {
         if (footerOff !== undefined) { const off = footerOff; footerOff = undefined; off() }
-        topOff = mountTopToolEntries(slots, bound, openSession, closeToolPanel)
+        topOff = mountTopToolEntries(slots, bound, openSession, closeToolPanel, services)
         return
       }
       if (!topReady && footerOff === undefined && topOff === undefined) {
-        footerOff = mountFooterEntries(slots, bound, openSession)
+        footerOff = mountFooterEntries(slots, bound, openSession, services)
       }
     }
 
@@ -312,24 +324,68 @@ export function apply(ctx: Context): void {
     }),
   ), 'dsh-manage-session: plugins page config card')
 
-  // 侧栏会话菜单删除臂（按左侧边栏换代识别）：席位自 0.1.7 存在，本行 order=500
-  // 落末位；≤0.1.5 菜单写死无席位 → inject 静默等待，删除入口由 DOM 注入臂承担。
-  // 行可见性由组件自探针 directDelete（缺省关），非 true 不渲染。
-  slots.inject(SESSION_MENU_SEAT, () => slots.register(
-    { name: SESSION_MENU_SEAT, id: SESSION_MENU_DELETE_ID, order: SESSION_MENU_DELETE_ORDER, locale: NS },
-    StewardDeleteMenuItem,
-  ), 'dsh-manage-session: session menu delete row')
+  // 侧栏会话菜单删除面——**按宿主能力三选一，同一时刻只装配一条臂**（消灭 findings F2 双行竞态）：
+  //   ① contextMenus 服务可用（≥0.2.2-alpha.3）→ 新面臂（order 700 落 footer 段，紧随归档）；
+  //   ② 否则 legacy 席位臂（0.1.7+，children 段末位）+ DOM 注入臂（≤0.1.5 兜底）。
+  // 可见性统一走 deleteEntryVisible（directDelete && historyFiles，F3 修）。
+  // ★ 读服务只用 `ctx.get('contextMenus')`（try/catch 兜底），绝不属性访问 `ctx.contextMenus`——
+  //   插件未声明该服务，属性访问会 throw 带崩整个 client 实例（rc.1 实机踩坑）。
+  // ★ 宿主装载序不保证 ui-context-menu 早于本插件：ctx.get 首读可能 undefined，且 cordis 对
+  //   「从未 provide 的服务」未必登记依赖（isolate symbol 尚不存在）。故 legacy 先挂保证可用，
+  //   再有界轮询 ctx.get（300ms × ≤40 ≈ 12s），contextMenus 一旦就绪即 dispose legacy 切新臂。
+  ctx.effect(() => {
+    const readCtxMenus = (): ContextMenusFace | undefined => {
+      try { return ctx.get('contextMenus') as ContextMenusFace | undefined } catch { return undefined }
+    }
+    const mountNew = (cm: ContextMenusFace): (() => void) => installCtxMenuDelete(cm, {
+      t: (key) => translate((locale as { bind?: (n: string) => CardTranslate } | undefined)?.bind?.(NS), key as Parameters<typeof translate>[1]),
+      runDelete: purgeSessionById,
+      log: (msg) => { console.warn(`[dsh-manage-session] ${msg}`) },
+    })
+    const mountLegacy = (): (() => void) => {
+      const offSeat = slots.inject(SESSION_MENU_SEAT, () => slots.register(
+        { name: SESSION_MENU_SEAT, id: SESSION_MENU_DELETE_ID, order: SESSION_MENU_DELETE_ORDER, locale: NS },
+        StewardDeleteMenuItem,
+      ), 'dsh-manage-session: session menu delete row')
+      let offInject: (() => void) | undefined
+      if (typeof document !== 'undefined') {
+        offInject = installLegacySessionMenuDelete({
+          doc: document,
+          purge: purgeSessionById,
+          isEnabled: makeDirectDeleteProbe(),
+          lang: () => (typeof navigator !== 'undefined' ? navigator.language : undefined),
+        })
+      }
+      return () => { offSeat(); offInject?.() }
+    }
 
-  // 老线（≤0.1.5）菜单无席位——DOM 注入臂补上删除行。
-  if (typeof document !== 'undefined') {
-    const probe = makeDirectDeleteProbe()
-    ctx.effect(() => installLegacySessionMenuDelete({
-      doc: document,
-      purge: purgeSessionById,
-      isEnabled: probe,
-      lang: () => (typeof navigator !== 'undefined' ? navigator.language : undefined),
-    }), 'dsh-manage-session: legacy session menu delete injector')
-  }
+    const cm0 = readCtxMenus()
+    if (cm0 !== undefined && typeof cm0.register === 'function') return mountNew(cm0)
+
+    // 未就绪：先挂 legacy（保证不崩、可用），再有界轮询切新臂。
+    let offLegacy: () => void = mountLegacy()
+    let offNew: (() => void) | undefined
+    let disposed = false
+    let tries = 0
+    const timer = typeof setInterval === 'function' ? setInterval(() => {
+      if (disposed) return
+      const cm = readCtxMenus()
+      if (cm !== undefined && typeof cm.register === 'function') {
+        disposed = true
+        clearInterval(timer)
+        offLegacy(); offLegacy = () => {}
+        offNew = mountNew(cm)
+      } else if (++tries > 40) {
+        disposed = true
+        clearInterval(timer) // 老宿主：永久留 legacy
+      }
+    }, 300) : undefined
+    return () => {
+      disposed = true
+      if (timer !== undefined) clearInterval(timer)
+      offLegacy(); offNew?.()
+    }
+  }, 'dsh-manage-session: session menu delete arm')
 
   // 家族节宿主选举（次优先级）：宿主 dsh-thinking-levels 缺席时顶上「起子插件
   // 设置」节。下载量排名低于 session-guard → 宽限期更长，guard 先尝试接管；
@@ -337,29 +393,43 @@ export function apply(ctx: Context): void {
   const familyTabsHooks = makeFamilyTabsHooks(slots)
   ctx.effect(() => {
     let claimed: unknown
-    const timer = setTimeout(() => {
-      if (slots.entries('settings.section').some(e => e.options.id === FAMILY_SECTION_ID)) return
-      try {
-        claimed = slots.register({
-          name: 'settings.section',
-          id: FAMILY_SECTION_ID,
-          order: 40,
-          label: () => translate((locale as { bind?: (n: string) => CardTranslate } | undefined)?.bind?.(NS), 'family.title'),
-          locale: NS,
-          inject: () => ({
-            hooks: { tabs: familyTabsHooks },
-            // 接管时本插件既是 owner 又是成员：自宣 dsh-family.tab 不触发自身 inject（账本恒无本卡），
-            // 故本卡内联直挂（ownId/renderOwn）。scope 走 bound（apply 级原生/桥两轨兜底）。
-            ownId: STEWARD_ENTRY_ID,
-            renderOwn: () => createElement(StewardSettingsCard, { scope: bound as StewardCardScope }),
-          }),
-          children: { [FAMILY_CHILD_KEY]: { kind: 'list', scope: 'root' } },
-        }, StewardFamilySection)
-      } catch {
-        // 并发接管竞争落败（或设置壳未声明席位）：胜出方的节服务整个家族。
-      }
-    }, FAMILY_HOST_GRACE_MS)
-    return () => { clearTimeout(timer); if (typeof claimed === 'function') (claimed as () => void)() }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // 闸门：等 settings.section 真正被声明后再计时。裸 register 不进触发管线，
+    // entry.inject 不解 → 注入面为空 → 组件读不到账本舱而崩（对齐 session-guard 4.1.7）。
+    const offGate = slots.inject('settings.section', () => {
+      timer = setTimeout(() => {
+        if (slots.entries('settings.section').some(e => e.options.id === FAMILY_SECTION_ID)) return
+        try {
+          claimed = slots.register({
+            name: 'settings.section',
+            id: FAMILY_SECTION_ID,
+            order: 40,
+            // 兜底宿主档（=50）：必须大于任何正牌 owner（TL 无=0、guard=10），
+            // 与 brief-sidebar/browser-cdp/tidy-display/mcp-registry 同桶。缺省 0 会占住
+            // owner 档，同档竞争时直接抛错而不是按「最低者渲染」被遮蔽。
+            priority: 50,
+            label: () => translate((locale as { bind?: (n: string) => CardTranslate } | undefined)?.bind?.(NS), 'family.title'),
+            locale: NS,
+            inject: () => ({
+              hooks: { tabs: familyTabsHooks },
+              // 接管时本插件既是 owner 又是成员：自宣 dsh-family.tab 不触发自身 inject（账本恒无本卡），
+              // 故本卡内联直挂（ownId/renderOwn）。scope 走 bound（apply 级原生/桥两轨兜底）。
+              ownId: STEWARD_ENTRY_ID,
+              renderOwn: () => createElement(StewardSettingsCard, { scope: bound as StewardCardScope }),
+            }),
+            children: { [FAMILY_CHILD_KEY]: { kind: 'list', scope: 'root' } },
+          }, StewardFamilySection)
+        } catch {
+          // 并发接管竞争落败（或设置壳未声明席位）：胜出方的节服务整个家族。
+        }
+      }, FAMILY_HOST_GRACE_MS)
+      return () => { clearTimeout(timer) }
+    }, 'dsh-manage-session: family fallback host')
+    return () => {
+      offGate()
+      if (timer !== undefined) clearTimeout(timer)
+      if (typeof claimed === 'function') (claimed as () => void)()
+    }
   }, 'dsh-manage-session: family fallback host')
 }
 
@@ -410,14 +480,29 @@ interface FamilyTabEntry {
   label: string
 }
 
+/** 稳定空引用：宿主约定 getSnapshot 在两次变化之间返回同一引用，`?? []` 每次新数组会触发无谓重渲。 */
+const NO_FAMILY_TABS: readonly FamilyTabEntry[] = []
+
 /** 家族节接管组件：把 `dsh-family.tab` 账本里的每张贡献卡按 order 渲染；接管态本插件 own 卡内联直挂。 */
 function StewardFamilySection(props: {
-  renderSlot: (key: string, owner?: object, opts?: { only?: string; fallback?: unknown }) => unknown
-  hooks: { tabs: { getSnapshot: () => readonly FamilyTabEntry[]; subscribe: (listener: () => void) => () => void } }
+  /** ≤0.1.5 壳不传该 prop，故可选；缺省时成员行渲染 null 而不是抛错。 */
+  renderSlot?: (key: string, owner?: object, opts?: { only?: string; fallback?: unknown }) => unknown
+  /** 正路：宿主把 inject 面的 `hooks` 保留舱剥掉、按 `use<Name>` 重绑（`hooks.tabs` → `useTabs`）。 */
+  useTabs?: <S>(selector: (value: readonly FamilyTabEntry[]) => S) => S
+  /** 防御位：未被宿主转换时的原始账本投影（实测各代壳都会转换走 useTabs）。 */
+  hooks?: { tabs: { getSnapshot: () => readonly FamilyTabEntry[]; subscribe: (listener: () => void) => () => void } }
   renderOwn?: () => ReactNode
   ownId?: string
 }): ReactElement {
-  const tabs = useSyncExternalStore(props.hooks.tabs.subscribe, props.hooks.tabs.getSnapshot)
+  const raw = props.hooks?.tabs
+  // 账本读取：useTabs 舱优先；raw 投影走 React 订阅兜底。face 选择每代固定，
+  // 两条路径的 hook 数不同但同实例内次序恒定。
+  const [polled, setPolled] = useState<readonly FamilyTabEntry[]>(() => raw?.getSnapshot() ?? NO_FAMILY_TABS)
+  useEffect(() => {
+    if (props.useTabs !== undefined || raw === undefined) return
+    return raw.subscribe(() => setPolled(raw.getSnapshot()))
+  }, [props.useTabs, raw])
+  const tabs = props.useTabs !== undefined ? props.useTabs(value => value) : polled
   // 接管时本插件既是 owner 又是成员：自宣 dsh-family.tab 不触发自身 inject（账本恒无本卡），
   // 故本卡作 OWN 行内联直挂、其余走账本；已在账本则去重。对齐 thinking-levels OWN_TAB_ID。
   const ownId = props.ownId ?? '__own__'
@@ -428,7 +513,9 @@ function StewardFamilySection(props: {
     ...rows.map(row => createElement('div', { key: row.id },
       props.renderOwn && row.id === ownId
         ? props.renderOwn() as ReactElement
-        : props.renderSlot(FAMILY_CHILD_KEY, {}, { only: row.id, fallback: null }) as ReactElement,
+        : props.renderSlot !== undefined
+          ? props.renderSlot(FAMILY_CHILD_KEY, {}, { only: row.id, fallback: null }) as ReactElement
+          : null,
     )),
   )
 }
@@ -438,6 +525,7 @@ export function StewardEntry(
   props: StewardFooterProps & {
     scope?: (StewardCardScope & { getSnapshot(): { value: StewardConfig | undefined } }) | undefined
     openSession?: OpenSessionFn
+    services?: ServiceGetter
   },
 ): ReactElement {
   const [open, setOpen] = useState(false)
@@ -467,6 +555,8 @@ export function StewardEntry(
         healthCheck,
         historyFiles: config.historyFiles !== false,
         openSession: props.openSession,
+        services: props.services,
+        columns: config.columns,
         onClose: () => { setOpen(false) },
       })
       : null,
@@ -560,6 +650,7 @@ function mountFooterEntries(
   slots: StewardSlotsService,
   bound: BridgeScope<StewardConfig>,
   openSession: OpenSessionFn,
+  services: ServiceGetter,
 ): () => void {
   const off = slots.inject('sidebar.footer.action', () => slots.register(
     { name: 'sidebar.footer.action', id: STEWARD_ENTRY_ID, order: 6 },
@@ -567,6 +658,7 @@ function mountFooterEntries(
       ...props,
       scope: bound as unknown as StewardCardScope,
       openSession,
+      services,
     }),
   ), 'dsh-manage-session: sidebar footer entry')
   return composeDisposers([off])
@@ -582,6 +674,7 @@ function mountTopToolEntries(
   bound: BridgeScope<StewardConfig>,
   openSession: OpenSessionFn,
   closePanel: () => void,
+  services: ServiceGetter,
 ): () => void {
   /** 管理页：管理台 / 体检 双页签，页签可见性与底栏入口同源。 */
   const ManagerPage = (): ReactElement => {
@@ -595,6 +688,8 @@ function mountTopToolEntries(
       healthCheck: config.healthCheck !== false,
       historyFiles: config.historyFiles !== false,
       openSession,
+      services,
+      columns: config.columns,
       onClose: closePanel,
     })
   }

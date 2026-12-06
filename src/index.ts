@@ -19,16 +19,27 @@ import type { Context } from 'cordis'
 import { registerSessionsCommand } from './tui-command.ts'
 import z from '@deepseek-ai/schemastery'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   DEFAULT_CONFIG,
   STEWARD_API_PREFIX,
+  STEWARD_PLUGIN_VERSION,
   STEWARD_SETTINGS_NAMESPACE,
   type StewardConfig,
 } from './config.ts'
+import {
+  SESSION_DELETION_PROVIDER_SERVICE,
+  createSessionDeletionProvider,
+  type SessionDeletionProviderDeps,
+} from './host/deletion/provider.ts'
+import {
+  SESSION_DELETION_PROVIDERS_SERVICE,
+  attachSessionDeletionProvider,
+  type ProviderRegistryHost,
+} from './host/deletion/registry.ts'
 import { archiveHistory, listHistory, pruneHistory, storagePathsFor } from './host/history/archive.ts'
 import { listFavorites, setFavoriteState } from './host/history/favorites.ts'
 import type { StewardRegistryFace } from './host/history/archive-source.ts'
@@ -58,6 +69,15 @@ import { countCorpus, findSession, findSessionLog, scanSessions } from './host/h
 import { gateSourceKind, migrateSessionSourceKind, readSourceKindFacts } from './host/health/source-kind.ts'
 import { TitleMemo, resolveTitlesFromProjections, type CatalogCtxFace, type CatalogTitleRecord } from './host/catalog/title-source.ts'
 import { streamCatalogTitles, type CatalogTitleEvent } from './host/catalog/stream.ts'
+import {
+  appendMoveLedger,
+  locateSessionLog,
+  moveSessionLog,
+  readLogText,
+  readMoveLedger,
+  readWorkspaceRows,
+  type LocatedLog,
+} from './host/workspace/move.ts'
 
 export { DEFAULT_CONFIG, STEWARD_API_PREFIX, STEWARD_SETTINGS_NAMESPACE } from './config.ts'
 export type { StewardConfig } from './config.ts'
@@ -130,7 +150,12 @@ function readVolatileValue<T>(value: T | VolatileRef<T> | undefined): T | undefi
  * 不到就返回普通字段（老线的配置只来自组合入口，无设置表单，行为正确）。
  */
 function withVolatile<T extends { volatile?: unknown }>(field: T): T {
-  if (field !== null && typeof field === 'object' && typeof field.volatile === 'function') {
+  // **schema 是 callable，不是普通对象**：schemastery 3.x 的 Schema 实例
+  // `typeof` 为 'function'。早期这里写成 `typeof field === 'object'`，探测恒假，
+  // .volatile() 一次都没调用过 ⇒ 宿主 volatileForm() 返回 undefined ⇒ describe()
+  // 整条跳过本 entry（连 ns 都不出现）⇒ 设置表单一律不可写、写请求被
+  // "No configurable plugin entry" 拒绝。放行 function 才是真的探测。
+  if (field !== null && (typeof field === 'object' || typeof field === 'function') && typeof field.volatile === 'function') {
     return (field as { volatile: () => T }).volatile()
   }
   return field
@@ -142,6 +167,8 @@ export const Config = z.object({
   historyFiles: withVolatile(z.boolean().default(true)),
   healthCheck: withVolatile(z.boolean().default(true)),
   directDelete: withVolatile(z.boolean().default(false)),
+  // 每行几个会话（1–6）。窄屏降档由客户端 resolveColumns 裁决，schema 只收范围。
+  columns: withVolatile(z.number().default(3)),
 })
 
 /** 单次请求体的上限（防御无界读取）。 */
@@ -303,6 +330,17 @@ export const HISTORY_METHODS = [
   'session-tombstones',
   'session-tombstone-forget',
 ] as const
+/**
+ * 行内动作方法（不经 history/health 子域开关管：它们是面板基本操作，
+ * 关掉历史文件子域后仍必须能改名/删除）。
+ *
+ * `session-rename` 为什么必须有：客户端旧路径 `sessions.using(id).binding.session.rename()`
+ * 要**打开会话历史**才拿得到 binding（重且脆），而且成功后宿主 catalog 的标题 memo
+ * （5 min TTL，见 host/catalog/title-source.ts）不失效 —— 面板任何重取都会把改名
+ * 覆盖回旧标题，用户看到的就是「改完又变回去」。这里直连宿主 durable 通道
+ * `sessionController.session.rename()`，并在成功后主动失效 memo。
+ */
+export const ROW_ACTION_METHODS = ['session-rename', 'session-workspaces-list', 'session-move-workspace', 'session-move-ledger-list'] as const
 export const HEALTH_METHODS = [
   'session-health-status',
   'session-health-scan',
@@ -314,6 +352,8 @@ export const HEALTH_METHODS = [
 /** 依据开关判定某方法是否启用。 */
 export function methodEnabled(method: string, config: Required<StewardConfig>): boolean {
   if (method === 'session-catalog' || method === 'session-catalog-stream') return config.enabled !== false
+  // 行内动作只受总开关约束：关掉历史/体检子域不该让面板失去改名能力。
+  if ((ROW_ACTION_METHODS as readonly string[]).includes(method)) return config.enabled !== false
   if ((HISTORY_METHODS as readonly string[]).includes(method)) return config.historyFiles !== false
   if ((HEALTH_METHODS as readonly string[]).includes(method)) return config.healthCheck !== false
   return false
@@ -660,6 +700,197 @@ async function forgetLiveSession(runtime: StewardRuntime, sessionId: string): Pr
   return true
 }
 
+/**
+ * 宿主 `sessionController` 的 rename 面（结构化镜像：只取用到的那一个方法）。
+ *
+ * 走的是宿主 durable 通道（`sessionTitle.rename` → 追加 `session/title` 事件），
+ * 不打开会话历史、不依赖客户端 `sessions.using()` 的 retain 流程。
+ */
+interface SessionControllerFace {
+  session?: {
+    rename?: (request: { sessionId: string; title: string }) => Promise<unknown>
+  }
+}
+
+/** 把 remote 失败对象折成一句话（错误码优先，便于调用方分辨「服务缺席」）。 */
+function remoteErrorMessage(err: unknown): { code: string; message: string } {
+  if (err !== null && typeof err === 'object') {
+    const record = err as { code?: unknown; message?: unknown }
+    const code = typeof record.code === 'string' ? record.code : ''
+    const message = typeof record.message === 'string' ? record.message : ''
+    if (code !== '' || message !== '') return { code, message: message === '' ? code : message }
+  }
+  return { code: '', message: String(err instanceof Error ? err.message : err) }
+}
+
+/**
+ * 改名（host 侧真源）：`sessionController.session.rename({sessionId, title})`。
+ *
+ * 成功后**必须**失效本插件标题 memo —— 否则面板 5 分钟内任何重取都拿回旧标题，
+ * 表现就是「改名存不住」。这是本次修复的核心一行。
+ * @param runtime - 运行时依赖（需要 `ctx` 取宿主服务）。
+ * @param payload - `{sessionId, title}`。
+ */
+export async function renameSessionViaHost(runtime: StewardRuntime, payload: unknown): Promise<unknown> {
+  const request = (payload ?? {}) as { sessionId?: unknown; title?: unknown }
+  const sessionId = typeof request.sessionId === 'string' ? request.sessionId.trim() : ''
+  const title = typeof request.title === 'string' ? request.title : ''
+  if (sessionId === '') return { ok: false, error: '缺少 sessionId' }
+  if (title.trim() === '') return { ok: false, error: '名称不能为空' }
+
+  const controller = runtime.ctx?.get('sessionController') as SessionControllerFace | undefined
+  const rename = controller?.session?.rename
+  if (typeof rename !== 'function') {
+    // 老宿主（<0.1.7 线）没有这个服务：把「服务缺席」作为可识别错误码交给客户端降级。
+    return { ok: false, code: 'service-unavailable', error: '宿主未提供 sessionController.session.rename' }
+  }
+  try {
+    const result = await rename.call(controller?.session, { sessionId, title })
+    const value = (result ?? {}) as { title?: unknown; seq?: unknown }
+    const accepted = typeof value.title === 'string' ? value.title : title.trim()
+    runtime.titles?.invalidate([sessionId])
+    return {
+      ok: true,
+      sessionId,
+      title: accepted,
+      ...(typeof value.seq === 'number' ? { seq: value.seq } : {}),
+    }
+  } catch (err) {
+    const { code, message } = remoteErrorMessage(err)
+    return { ok: false, ...(code === '' ? {} : { code }), error: message }
+  }
+}
+
+/**
+ * 列出可用工区（`session-workspaces-list`）。
+ *
+ * 读宿主 `workspace.json` 的表（与「移动」写日志同一份真源），不调
+ * `workspaceRegistry.list()` —— 后者给的是内存模型对象，序列化形状不稳定，
+ * 而移动需要的就是磁盘上的 `path`。
+ * @param runtime - 运行时依赖。
+ */
+export function listWorkspaces(runtime: StewardRuntime): unknown {
+  try {
+    const rows = readWorkspaceRows(runtime.dshHome)
+    return { ok: true, items: rows }
+  } catch (err) {
+    return { ok: false, error: String(err instanceof Error ? err.message : err) }
+  }
+}
+
+/**
+ * 把会话移动到另一个工区（`session-move-workspace`）。
+ *
+ * **官方没有跨工区接口**：工区归属真源是日志 header 的 `cwd`，所以这里做的是
+ * 「改写首帧 cwd + 搬目录到目标 projectKey 下 + 旧目录进备份 + 落履历」。
+ *
+ * 拒绝条件（任一满足即拒，绝不半截写入）：
+ * - 会话 live（打开中/有运行回合）—— 宿主正持有写句柄，搬了会双写；
+ * - 会话已归档 —— 归档槽位绑在原工区，搬了会错位；
+ * - 目标工区不存在 / 目录不存在；
+ * - 源 = 目标（无意义操作）。
+ * @param runtime - 运行时依赖。
+ * @param payload - `{sessionId, targetWorkspaceId}`。
+ */
+export async function moveSessionToWorkspace(runtime: StewardRuntime, payload: unknown): Promise<unknown> {
+  const request = (payload ?? {}) as { sessionId?: unknown; targetWorkspaceId?: unknown }
+  const sessionId = typeof request.sessionId === 'string' ? request.sessionId.trim() : ''
+  const targetWorkspaceId = typeof request.targetWorkspaceId === 'string' ? request.targetWorkspaceId.trim() : ''
+  if (sessionId === '') return { ok: false, error: '缺少 sessionId' }
+  if (targetWorkspaceId === '') return { ok: false, error: '缺少 targetWorkspaceId' }
+
+  // ① 工区校验
+  let rows: ReturnType<typeof readWorkspaceRows>
+  try {
+    rows = readWorkspaceRows(runtime.dshHome)
+  } catch (err) {
+    return { ok: false, error: String(err instanceof Error ? err.message : err) }
+  }
+  const target = rows.find(row => row.id === targetWorkspaceId)
+  if (target === undefined) return { ok: false, error: `目标工区不存在：${targetWorkspaceId}` }
+  if (!existsSync(target.path)) {
+    return { ok: false, error: `目标工区目录不存在：${target.path}` }
+  }
+
+  // ② live / 归档拒绝
+  const liveIds = readLiveSessionIds(runtime)
+  if (liveIds?.has(sessionId) === true) {
+    return { ok: false, code: 'session-live', error: '会话当前处于打开状态，请先关闭它再移动' }
+  }
+  // 归档判定取「存储文件 ∪ 宿主 registry 内存」：readArchiveSet 文件优先，
+  // 而移动这种一次性动作不能只看单一面 —— 任一面说归档就拒绝。
+  const archiveRead = readArchiveSet(runtime.registry())
+  const archivedAll = new Set<string>([...archiveRead.ids, ...(archiveRead.registryIds ?? [])])
+  if (archivedAll.has(sessionId)) {
+    return { ok: false, code: 'session-archived', error: '归档会话不支持移动，请先取消归档' }
+  }
+
+  // ③ 定位 + 移动
+  const log = locateSessionLog(runtime.dshHome, sessionId)
+  if (log === undefined) {
+    return { ok: false, code: 'log-not-found', error: '找不到该会话的日志文件' }
+  }
+  const stamp = String(Date.now())
+  let outcome: ReturnType<typeof moveSessionLog>
+  try {
+    outcome = moveSessionLog({
+      log,
+      targetCwd: target.path,
+      dshHome: runtime.dshHome,
+      sessionId,
+      backupRoot: join(runtime.dshHome, 'storages', 'manage-session', 'move-backup'),
+      stamp,
+    })
+  } catch (err) {
+    return { ok: false, error: String(err instanceof Error ? err.message : err) }
+  }
+
+  // ④ 履历（首次移动时创建文件）
+  // 原工区：用移动前保存的 cwd 反查（备份里的日志已被改写，不能当依据）
+  const fromWorkspaceId = rows.find(row => row.path === outcome.fromCwd)?.id ?? ''
+  const ledgerPath = appendMoveLedger(runtime.dshHome, {
+    ts: Number(stamp),
+    sessionId,
+    fromPath: outcome.fromPath,
+    toPath: outcome.toPath,
+    fromWorkspaceId,
+    toWorkspaceId: target.id,
+    fromProjectKey: outcome.fromProjectKey,
+    toProjectKey: outcome.toProjectKey,
+    bytes: outcome.bytes,
+  })
+
+  // ⑤ 让面板/宿主下次读取时重新解析（cwd 变了，标题 memo 里那条的来源假设已失效）
+  runtime.titles?.invalidate([sessionId])
+  return {
+    ok: true,
+    sessionId,
+    from: { workspaceId: fromWorkspaceId, path: outcome.fromPath },
+    to: { workspaceId: target.id, title: target.title, path: target.path },
+    ledgerPath,
+    backupDir: outcome.backupDir,
+    bytes: outcome.bytes,
+  }
+}
+
+/**
+ * 读 live 会话 id 集合（宿主 `sessions.list()` 快照）。服务缺席返回 undefined。
+ * @param runtime - 运行时依赖。
+ */
+function readLiveSessionIds(runtime: StewardRuntime): ReadonlySet<string> | undefined {
+  try {
+    const svc = runtime.ctx?.get('sessions') as { list?(): { byId?: unknown } } | undefined
+    const snap = svc?.list?.()
+    if (snap === undefined) return undefined
+    const raw = snap.byId
+    if (raw instanceof Map) return new Set([...raw.keys()] as string[])
+    if (raw !== null && typeof raw === 'object') return new Set(Object.keys(raw as Record<string, unknown>))
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** 收藏文件候选（与管家其余域同一 dshHome 纪律）。 */
 function favoritesPathsFor(dshHome: string): string[] {
   return [join(dshHome, 'storages', 'manage-session-favorites.json')]
@@ -688,7 +919,10 @@ function validSessionIds(value: unknown): string[] | undefined {
  * @param payload - 已解析的请求体。
  * @param runtime - 运行时依赖。
  */
-/** 现代宿主的只读投影：把运行时配置按命名空间形状输出（describe 用）。 */
+/**
+ * 宿主运行时配置投影（describe 用）：设置服务完全不可用（无 update/mutate）时的
+ * 兜底回读面 —— 值仍然是真的，只是 writable=false（写不进去）。
+ */
 function configSnapshotProjection(
   config: Required<StewardConfig>,
 ): Record<string, Record<string, unknown>> {
@@ -699,6 +933,7 @@ function configSnapshotProjection(
       healthCheck: config.healthCheck,
       // 老线卡回读面：漏字段 = 拨了显示不跟（写路 bridge schema 已在位）。
       directDelete: config.directDelete,
+      columns: config.columns,
     },
   }
 }
@@ -712,7 +947,7 @@ export async function handleMethod(
   // 设置桥方法不受子域闸管——关掉 enabled/historyFiles/healthCheck 后仍必须
   // 能读配置（否则卡片永远读不到「把它打开」的开关）。
   const settingsMethods = method === 'settings-describe' || method === 'settings-mutate'
-  const known = [...HISTORY_METHODS, ...HEALTH_METHODS, 'session-catalog', 'session-catalog-stream', 'settings-describe', 'settings-mutate'] as readonly string[]
+  const known = [...ROW_ACTION_METHODS, ...HISTORY_METHODS, ...HEALTH_METHODS, 'session-catalog', 'session-catalog-stream', 'settings-describe', 'settings-mutate'] as readonly string[]
   if (!known.includes(method)) {
     return { ok: false, error: `未知的 manage-session API 方法 "${method}"` }
   }
@@ -724,7 +959,8 @@ export async function handleMethod(
   if (method === 'settings-describe') {
     const state = runtime.settingsBridge
     if (state !== undefined && state.bridge !== undefined) return settingsDescribe(state)
-    // modern 宿主（0.1.7+，无 legacy settings 服务）：运行时配置只读投影。
+    // 无可用设置服务（没有 update/mutate）：运行时配置投影 + writable=false。
+    // 注：0.1.7+ 宿主正常情形下桥已咬合（describe/update），不会再走到这里。
     return { ok: true, namespaces: configSnapshotProjection(config), writable: false, revision: state?.revision ?? 0 }
   }
   if (method === 'settings-mutate') {
@@ -732,6 +968,22 @@ export async function handleMethod(
     return await settingsMutate(state, payload)
   }
 
+  if (method === 'session-rename') {
+    return await renameSessionViaHost(runtime, payload)
+  }
+  if (method === 'session-workspaces-list') {
+    return listWorkspaces(runtime)
+  }
+  if (method === 'session-move-ledger-list') {
+    const request = (payload ?? {}) as { limit?: unknown }
+    const limit = typeof request.limit === 'number' && Number.isFinite(request.limit) && request.limit > 0
+      ? Math.min(Math.trunc(request.limit), 200)
+      : 50
+    return { ok: true, items: readMoveLedger(runtime.dshHome, limit) }
+  }
+  if (method === 'session-move-workspace') {
+    return await moveSessionToWorkspace(runtime, payload)
+  }
   if (method === 'session-history-list') {
     return await listHistory(runtime.registry, undefined, storagePathsFor(runtime.dshHome), runtime.dshHome)
   }
@@ -992,6 +1244,7 @@ export async function handleMethod(
         historyFiles: config.historyFiles,
         healthCheck: config.healthCheck,
         directDelete: config.directDelete,
+        columns: config.columns,
       },
       historyMethods: [...HISTORY_METHODS],
       healthMethods: [...HEALTH_METHODS],
@@ -1157,11 +1410,16 @@ export function apply(ctx: Context, config: Partial<StewardConfig> = {}): void {
     const { steward } = bridgeOverlay(settingsBridge)
     const bool = (doc: Record<string, unknown>, key: string, v: boolean): boolean =>
       typeof doc[key] === 'boolean' ? (doc[key] as boolean) : v
+    const num = (doc: Record<string, unknown>, key: string, v: number): number => {
+      const raw = doc[key]
+      return typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 6 ? raw : v
+    }
     return {
       enabled: bool(steward, 'enabled', readVolatileValue(config.enabled) ?? DEFAULT_CONFIG.enabled),
       historyFiles: bool(steward, 'historyFiles', readVolatileValue(config.historyFiles) ?? DEFAULT_CONFIG.historyFiles),
       healthCheck: bool(steward, 'healthCheck', readVolatileValue(config.healthCheck) ?? DEFAULT_CONFIG.healthCheck),
       directDelete: bool(steward, 'directDelete', readVolatileValue(config.directDelete) ?? DEFAULT_CONFIG.directDelete),
+      columns: num(steward, 'columns', readVolatileValue(config.columns) ?? DEFAULT_CONFIG.columns),
     }
   }
 
@@ -1180,10 +1438,10 @@ export function apply(ctx: Context, config: Partial<StewardConfig> = {}): void {
   // 双名回退链：a.2 起宿主服务 webRuntime 更名 webStartup；能力探测不分派，两代宿主通吃。
   const webRuntime = (ctx as unknown as { webStartup?: StewardWebRuntime }).webStartup
     ?? ctx.get?.("webRuntime") as StewardWebRuntime | undefined
-  if (webServer === undefined || webRuntime === undefined) {
-    log('webServer / webStartup(webRuntime) 不可用：不注册路由')
-    return
-  }
+  // 没有 web 面也**不早退**：删除 provider 是原生 App（dsh-go 桥）走的服务面，
+  // 与 fenced 路由无关，缺 webServer 的装配（headless/TUI）也该把它挂出来。
+  const webReady = webServer !== undefined && webRuntime !== undefined
+  if (!webReady) log('webServer / webStartup(webRuntime) 不可用：不注册路由')
 
   let ownerIndex: ReturnType<typeof buildProjectionOwnerIndex> | undefined
   const attributor = (projection: string): { projection?: string; package?: string } | undefined => {
@@ -1216,6 +1474,12 @@ export function apply(ctx: Context, config: Partial<StewardConfig> = {}): void {
   const registry = (): StewardRegistryFace | undefined =>
     ctx.get('workspaceRegistry') as StewardRegistryFace | undefined
 
+  // 持久墓碑 / 标题 memo：provider 与运行时共享同一实例（单一真源，
+  // 否则 provider 删掉的会话在管理台上还会被 stale 行拉回来）。
+  const tombstoneFile = tombstonePathFor(defaultTombstoneDir())
+  const tombstones = latestTombstones(tombstoneFile)
+  const titles = new TitleMemo()
+
   // Legacy 设置桥（≤0.1.5）：同步建 holder，桥面在 ctx.inject(['settings'])
   // 回调里咬合（0.1.7+ 无 register → 永远空桥 = describe 只读投影）。
   const settingsBridge: BridgeState = installLegacySettingsBridge(ctx)
@@ -1234,23 +1498,123 @@ export function apply(ctx: Context, config: Partial<StewardConfig> = {}): void {
     // apply 时一次性取值会让晚挂载的宿主永远 undefined）。
     sessionQuery: () => ctx.get('sessionQuery') as SwitchSessionQuery | undefined,
     // 标题 memo：5 min TTL，批量处置成功后主动失效（见 handleMethod 的写路）。
-    titles: new TitleMemo(),
+    titles,
     // 持久墓碑：deleted 隐藏、pending-cleanup 露出；冷复用探针在 catalog 侧执行。
-    tombstones: latestTombstones(tombstonePathFor(defaultTombstoneDir())),
-    tombstoneFile: tombstonePathFor(defaultTombstoneDir()),
+    tombstones,
+    tombstoneFile: tombstoneFile,
+  }
+
+  // ── 会话删除 provider（dsh-go 桥 fallback 契约）─────────────────
+  // dsh-go 的「删除会话」只认补丁版引擎六个服务上的版本哨兵，插件插不进那条
+  // 链路；能被它接住的唯一位置是这份具名服务。契约见
+  // `src/host/deletion/provider.ts` 文件头（version===1 / available / delete）。
+  //
+  // 注册与 webServer 无关：原生 App 走它自己的桥，不走本插件的 fenced 路由。
+  // 物理删除**复用面板同一条链路**（归档 → 剥活会话 → 删实体/记账 → 墓碑），
+  // 差别只在 provider 多一道严格准入：活跃/排程拒绝而不是强停。
+  const removeOneSession = async (sessionId: string): Promise<{ skipped?: boolean }> => {
+    const mem = registry() as (StewardRegistryFace & {
+      archiveSession?: (id: string, options?: { stopActivity?: boolean }) => Promise<void>
+      deleteSession?: (id: string) => Promise<{ ok: boolean; skipped?: boolean; error?: string }>
+    }) | undefined
+    // ① 归档（不传 stopActivity）：活跃会话由宿主准入拒绝，provider 语义下
+    //    这个拒绝要原样冒泡成 session-active，而不是替调用方掐断工作。
+    if (typeof mem?.archiveSession === 'function') await mem.archiveSession(sessionId)
+    // ② 剥掉本进程的活会话，否则目录没了、列表里还留着无标题孤儿。
+    await forgetLiveSession(runtime, sessionId)
+    // ③ 存在性：实体账或会话列表任一命中即存在，都没有才算 not-found。
+    if (locateSessionUsage([sessionId], resolvedHome).get(sessionId) === undefined) {
+      try {
+        const listed = await (ctx.get('sessionQuery') as
+          | { listSessions?: () => Promise<{ header?: { id?: string } }[]> }
+          | undefined)?.listSessions?.()
+        if ((listed ?? []).some((record) => record?.header?.id === sessionId) !== true) return { skipped: true }
+      } catch { /* 列表查不到不否认存在，交给删除路径自己判定 */ }
+    }
+    // ④ 物理删除：官方注册表没有 deleteSession（子类已撤编），走文件路径。
+    if (typeof mem?.deleteSession === 'function') {
+      const outcome = await mem.deleteSession(sessionId)
+      if (outcome?.skipped === true) return { skipped: true }
+      if (outcome?.ok !== true) throw new Error(outcome?.error ?? '删除失败')
+      return {}
+    }
+    const purged = purgeHistory(
+      { sessionIds: [sessionId] },
+      log,
+      { dshHome: resolvedHome, searchPaths: storagePathsFor(resolvedHome) },
+    )
+    if (purged.ok !== true) throw new Error(purged.error ?? '删除失败')
+    return {}
+  }
+
+  const deletionProvider = createSessionDeletionProvider({
+    ctx: ctx as unknown as SessionDeletionProviderDeps['ctx'],
+    remove: removeOneSession,
+    // 物理删除面总是可用（文件兜底不依赖官方注册表能力）。
+    canDelete: () => true,
+    log,
+    tombstones: tombstones as unknown as SessionDeletionProviderDeps['tombstones'],
+    appendTombstones: (records) => {
+      appendTombstoneRecords(records as RetiredTombstone[], { dir: dirname(tombstoneFile), log })
+    },
+    invalidateTitles: (ids) => titles.invalidate(ids),
+    identities: async () => {
+      const identities = new Map<string, { createdAt?: number; cwd?: string }>()
+      try {
+        const query = ctx.get('sessionQuery') as
+          | { listSessions?: () => Promise<{ header?: { id?: string; createdAt?: number; cwd?: string } }[]> }
+          | undefined
+        const listed = await query?.listSessions?.()
+        for (const record of listed ?? []) {
+          const header = record?.header
+          if (typeof header?.id !== 'string') continue
+          identities.set(header.id, { createdAt: header.createdAt, cwd: header.cwd })
+        }
+      } catch { /* 身份拿不到不影响删除，墓碑留空身份即可 */ }
+      return identities
+    },
+    remains: (sessionId) => locateSessionUsage([sessionId], resolvedHome).get(sessionId),
+  }, { name: 'dsh-manage-session', version: STEWARD_PLUGIN_VERSION })
+  // 双通道注册：共享注册表（多 provider）是主路径，单名服务是旧桥的兼容面。
+  // 两处都失败也不抛 —— 面板与体检不依赖删除 provider。
+  const providerHost = ctx as unknown as ProviderRegistryHost
+  if (attachSessionDeletionProvider(providerHost, deletionProvider)) {
+    log(`会话删除 provider 已登记（${SESSION_DELETION_PROVIDERS_SERVICE}）`)
+  } else {
+    log(`会话删除 provider 未能登记到共享注册表（${SESSION_DELETION_PROVIDERS_SERVICE}）`)
+  }
+  try {
+    ;(ctx as unknown as { provide?: (name: string, value: unknown) => unknown })
+      .provide?.(SESSION_DELETION_PROVIDER_SERVICE, deletionProvider)
+    log(`会话删除 provider 已注册（${SESSION_DELETION_PROVIDER_SERVICE}）`)
+  } catch (err) {
+    // 名字已被别的实现占用（cordis 不允许重复 provide）：共享注册表已经覆盖，
+    // 这里只是少了旧桥的兜底入口，不算错误。
+    log(`单名服务 ${SESSION_DELETION_PROVIDER_SERVICE} 未注册：${String(err instanceof Error ? err.message : err)}`)
   }
 
   // ── dsh-tui 终端面：`/sessions` ────────────────────────────────
   // TUI 不加载侧栏/管理台页面，只剩本地 `/list` → 看不到总数与最近会话。
   // 命令层复用 listSessions(runtime) 同一份语料，只读。
+  // 可选进度列：宿主提供 progressAnchor 时给 audit 每行追加进度/ETA。
+  // 服务缺席或读取抛错一律零影响，退化为 readAnchor 未定义。
+  let readAnchor: ((sessionId: string) => any) | undefined
+  try {
+    const service = ctx.get('progressAnchor') as { get?(sessionId: string): any } | undefined | null
+    if (service && typeof service.get === 'function') {
+      readAnchor = (sid) => service.get!(sid)
+    }
+  } catch {
+    readAnchor = undefined
+  }
   ;(ctx as unknown as {
     inject?: (deps: string[], cb: (scope: Context) => void) => void
   }).inject?.(['commands'], (scope) => {
-    registerSessionsCommand(scope, { list: () => listSessions(runtime) })
+    registerSessionsCommand(scope, { list: () => listSessions(runtime), readAnchor })
   })
 
-  // ── 管家子域路由。
-  ctx.effect(() => webServer.register({
+  // ── 管家子域路由（只在有 web 面的装配注册；provider 不走这条）。
+  if (webReady) ctx.effect(() => webServer.register({
     kind: 'prefix',
     path: STEWARD_API_PREFIX,
     handler: async (req: IncomingMessage, res: ServerResponse) => {

@@ -3,6 +3,7 @@
  * 不 value-import 任何官方包（与 dsh-session-search-toggle 的 host-api.ts 同范式，
  * 仅把路由前缀换成会话管理自己的）。
  */
+import type { DeleteSwitches } from './delete-visibility.ts'
 
 /** 单次 host 调用超时（导入类大响应可单独放宽）。 */
 const FETCH_TIMEOUT = 20_000
@@ -368,6 +369,20 @@ export interface HostSessionItem {
 export async function probeDirectDelete(): Promise<boolean> {
   const res = await callHostAny<HealthStatusResponse>('session-health-status', {})
   return res.ok === true && res.switches?.directDelete === true
+}
+
+/**
+ * 删除入口**双开关**探针（F3 修，新老两臂共用）：一次 `session-health-status`
+ * 同时取回 `directDelete` 与 `historyFiles`，交给 `deleteEntryVisible` 判定。
+ * 探针失败 / 字段缺席一律返回隐藏方向（directDelete=false、historyFiles=false）。
+ */
+export async function probeDeleteSwitches(): Promise<DeleteSwitches> {
+  const res = await callHostAny<HealthStatusResponse>('session-health-status', {})
+  if (res.ok !== true) return { directDelete: false, historyFiles: false }
+  return {
+    directDelete: res.switches?.directDelete === true,
+    historyFiles: res.switches?.historyFiles !== false,
+  }
 }
 
 /**

@@ -1,6 +1,268 @@
 # Changelog / 变更日志
 
-## 2.0.21
+## 2.1.1 (2026-12-04)
+
+**新增：共享 provider 注册表 —— 删除能力不再由单个实现独占。**
+
+2.1.0 只提供单名服务 `sessionDeletionProvider`，桥那边"谁先注册谁独占"。上游桥改成聚合发现后，
+本版把注册面补齐：
+
+- 新增 `sessionDeletionProviders` 注册表（`{ version: 1, list(), register() }`），本实现作为第一个
+  条目挂进去；别的插件可以 `register()` 追加，**不抢占、不替换别人的表**；
+- 单名服务 `sessionDeletionProvider` 继续提供（旧桥/旧分支的兼容面）；名字被别的实现占用时
+  只记日志，不视为失败；
+- `provide` 竞态（另一个插件刚建好表）走"重新读表再追加"，不覆盖。
+
+桥侧配对语义（`runtime/bridge/dsh-go-bridge/lib/session-deletion.js`）：内置补丁优先；插件 provider
+按顺序问 `available()` 与可选的 `handles(sessionId)`；**只有 `unavailable` 才降级到下一个**，
+其余拒绝码是结论，原样返回。
+
+测试：`tests/session-deletion-provider.spec.ts` 增至 20 例（注册表自建/追加/只读/竞态/版本不符）。
+
+## 2.1.0 (2026-12-03)
+
+**新增：会话删除 provider —— 让 dsh-go 的「删除会话」在插件侧有落点。**
+
+dsh-go 的删除不是插件接口：桥 `runtime/bridge/dsh-go-bridge/lib/session-deletion.js`
+只认补丁版引擎六个服务上的版本哨兵（`dshGoDeletionVersion`），且
+`process.platform === "win32"` 直接短路。结果是原生 App 里入口在、能力不在。
+本版把物理删除链路包成一份具名宿主服务 `sessionDeletionProvider`（`version === 1`），
+供桥或其上游 fallback 探测：
+
+- `available()`：删除面是否在位，**不看平台**（Windows 能否删是 dsh-go 的策略，
+  不是本插件的能力事实）；
+- `delete(sessionId)`：先问宿主 `workspace/session-activity` 瀑布，有排程 → `session-related`，
+  其它活动 → `session-active`，**拒绝而不是替调用方强停会话**；探针本身失败 → `failed`
+  （无法证明空闲就不做破坏性操作）；写者占用 → `writer-held`；未知会话 → `not-found`。
+
+物理删除复用面板同一条链路（归档 → 剥活会话 → 删实体/记账 → 墓碑），差别只在准入：
+面板路径保持"活跃会话先停再删"（用户亲手点的清理），provider 路径改成拒绝。
+
+配套改动：
+- `apply()` 不再因缺 `webServer` 早退：provider 与 fenced 路由无关，headless/TUI 装配也要挂；
+  路由注册单独由 `webReady` 守卫。
+- 墓碑与标题 memo 提升为 apply 级单一实例，provider 与管理台共用（否则 provider 删掉的
+  会话会被管理台的 stale 行拉回来）。
+- 测试：`tests/session-deletion-provider.spec.ts` 覆盖六码映射、探针失败、实体残留、
+  非法 id，并钉住 `STEWARD_PLUGIN_VERSION` 与 package.json 一致。
+
+> 上游侧还需要一处约 20 行的 fallback（桥在内置补丁缺席时探该服务）。补丁草案见
+> `.agents/plans/dsh-go-session-deletion-provider/`，是否提交由人拍板。
+
+## 2.0.34 (2026-12-01)
+
+**修复 #2：未装 dsh-thinking-levels / dsh-session-guard 时「起子插件设置」面板空白。**
+
+两处根因，必须同批修：
+
+1. **接管注册是裸 `slots.register`**（未经 `slots.inject('settings.section', …)` 闸门）。裸注册不进槽位触发
+   管线，`entry.inject` 不被解析 → 注入面为空。宿主 `packages/client/AGENTS.md` 明写「a bare `slots.register`
+   into an undeclared slot remains an error」。现改为闸门内注册：等 `settings.section` 真正声明后再起宽限
+   计时，清理时同时释放闸门与已注册条目。
+2. **组件直读 `props.hooks.tabs`**。`hooks` 是注册者私有的**保留舱**：宿主 `InjectFace` 按设计用 `Omit`
+   把它剥掉、按 `use<Name>` 重绑成 `useTabs` prop，所以组件拿到的 `hooks` 恒为 `undefined` →
+   `props.hooks.tabs` 抛 TypeError → 整节渲染中断、面板空白且无错误提示。现改读 `props.useTabs` 舱，
+   保留 `props.hooks?.tabs` 作未转换壳的兜底。
+
+顺带把 `renderSlot` 改为可选 prop（≤0.1.5 壳不传时渲染 `null` 而非抛错），并补源码结构钉
+`tests/family-hooks-compartment.spec.ts` 防复发。
+
+> 该缺陷自 0.4.8（2026-09-29）起每个版本都在；多数用户不复现是因为 TL / guard 在场时先坐位、本插件让位，
+> 接管分支根本不执行。**2.0.33 只修了 priority 档位，未触及这两处根因。** 同一 bug 已在
+> dsh-session-guard 4.1.7（2026-10-07）以同构方案修复。
+
+## 2.0.33 (2026-12-01)
+
+**修复：接管家族设置节时 priority 落在错误档位（owner 档 0 而非兜底档 50）。**
+
+本插件是 `family-rank` 表里 rank 3 的兜底宿主，但接管 `settings.section`（id `dsh-family`）时未写
+`priority`，取宿主缺省值 0 —— 那是正牌 owner（dsh-thinking-levels）专用的档位。同档竞争时宿主会
+直接抛「already has an entry at priority 0」，而不是按「同 cell 最低者渲染」让 owner 遮蔽本行；
+与 brief-sidebar / browser-cdp / tidy-display / mcp-registry 四个同类兜底宿主的 50 档也不一致。
+
+现补 `priority: 50` 对齐兜底档。权重表见 <https://github.com/drscrewdriver/dsh-family-rank>。
+
+## 2.0.32 (2026-11-29)
+
+**修复：设置面「显示列数」滑块拖动后不保存、不生效。**
+
+`sliderCommit` 的「无变化则跳过」守卫原本拿 `shown('columns')` 作比较，而 `shown()` 读 pending 优先、
+`sliderMove` 拖动时已把 `pending.columns` 设成新值 → 守卫恒成立 → 从不 `scope.set` 落盘。开关类控件直走
+`commit()` 无此守卫，故只有列数滑块受影响。现改为比「宿主已存权威值」`value.columns`，真变了才落盘。
+
+> 经 0.2.2-rc.5 实机验证（rc.0）：拖滑块→松手→重开设置仍保持，面板列数即时生效。
+
+## 2.0.32-rc.0 (2026-11-29)
+
+**修复：设置面「显示列数」滑块拖动后不保存、不生效。**
+
+根因：`sliderCommit` 的「无变化则跳过」守卫拿 `shown('columns')` 作比较，而 `shown()` 读 pending 优先、
+`sliderMove` 拖动时已把 `pending.columns` 设成新值 → 守卫恒成立 → 永远提前 return、从不 `scope.set` 落盘。
+开关类控件直走 `commit()` 无此守卫，所以只有列数滑块坏。
+
+- 修法：守卫改为比「宿主已存权威值」`value.columns`（非含草稿的 shown），真变了才落盘。
+
+> rc 预发布：挂 npm `rc` 标签，latest/线标签不动。需实机验：拖列数滑块→松手→重开设置仍保持，且面板列数即时生效。
+
+## 2.0.31 (2026-11-29)
+
+**侧栏会话删除入口跨版本落位换代：现代宿主下移到「归档」之后，并修两处真实 bug。**
+
+- **新面臂（contextMenus）**：宿主 ≥0.2.2-alpha.3 提供 `contextMenus` 服务时，删除行走新注册面
+  `order:700 + afterContent + separatorBefore + danger + icon:{key:'workspace.delete'}`，落 footer 段紧随归档。
+- **三臂互斥（修双行 bug）**：`apply` 期按能力探测三选一分流（新面 / legacy 席位 / DOM 注入），同一时刻只装配一条臂；
+  分流包在 `ctx.effect` 内用 `ctx.get('contextMenus')`（安全不抛）+ 有界轮询兑底装载序，服务就绪即切新臂并 dispose legacy。
+- **修 F3 开关各管一半**：可见性统一走 `deleteEntryVisible({directDelete, historyFiles})`，不再出现「行渲染、点下去子域已关」。
+- 老宿主（0.1.7–0.2.2-alpha.2 / ≤0.1.5）保留 legacy 席位臂 + DOM 注入臂（注入后 500ms 复查自我移除防双行）；`PENDING_TTL_MS` 1500→3000。
+- 新增纯函数/类型镜像/单测（delete-visibility / context-menus-face / session-menu-ctx）。
+
+> 经 0.2.2-rc.5 实机验证（rc.0→rc.3 四轮）：删除行单条、落归档下方、带垃圾桶图标、红色 danger。
+
+## 2.0.31-rc.3 (2026-11-29)
+
+**新面臂补图标：删除行现与归档/置顶等行一样带垃圾桶图标。**
+
+rc.2 位置/颜色/单行都对，但行左侧无图标——因为 contextMenus 动作只认宿主 `contextMenu.icon` 槽注册的
+图标 key，不支持内联 SVG，而 rc.2 的 action 没传 `icon`。宿主已注册 `workspace.delete` = IconTrashOutlineRegular
+（垃圾桶，与宿主自身 workspace 删除动作同 key），本臂现在传 `icon:{key:'workspace.delete'}`。
+
+> 仍为 rc。需 0.2.2-rc.5 重验：删除行单条、落归档下方、带垃圾桶图标、红色 danger。
+
+## 2.0.31-rc.2 (2026-11-29)
+
+**修复 rc.1 大回归：整个 client 半被带崩（侧栏入口/设置面/删除行全没）。**
+
+根因（cordis 源码实测）：rc.1 分流里用了 **属性访问 `ctx.contextMenus`**。本插件未把 contextMenus 声明进自己
+ props 作用域，对未声明服务做属性访问会 **throw** → effect 抛错 → 整个 client 实例被卸载。rc.0 用
+`ctx.get('contextMenus')`（未提供时返回 undefined、不抛）所以不崩，只是没包进 effect 不反应式。
+
+- 读服务改回 `ctx.get('contextMenus')` + try/catch 兑底，绝不属性访问。
+- 因宿主装载序不保证 ui-context-menu 早于本插件、且 cordis 对「从未 provide 的服务」未必登记依赖：先挂 legacy
+  保证可用，再有界轮询 ctx.get（300ms×≤40≈12s），contextMenus 就绪即 dispose legacy 切新臂（footer/新位置）。
+
+> 仍为 rc：挂 npm `rc` 标签，latest/线标签不动。需 0.2.2-rc.5 重验：client 半正常（侧栏/设置都在）且删除行单条落归档之后。
+
+## 2.0.31-rc.1 (2026-11-28)
+
+**修复新面臂判定：0.2.2-rc.5 实机反馈——旧 rc.0 在启动时出双行、重开退回老位置。**
+
+根因（宿主 asar 实测）：宿主 `registerSessionMenus` 自身用 `ctx.effect(() => ctx.contextMenus.register(...))`，
+contextMenus 是 cordis 反应式服务。rc.0 在 `apply()` 顶层做一次性 `ctx.get('contextMenus')` 快照，而宿主
+装载序不保证早于插件 → 拿到 undefined → 误走 legacy 臂（席位行在归档上方=老位置 + DOM 注入行在下方=启动双行）。
+
+- 分流改为包在 `ctx.effect` 里、用 `ctx.contextMenus` 属性访问：服务就绪时 cordis 自动重跑，切到新臂并 dispose legacy。
+- 对齐宿主注册契约：`resolve(target)` 直收 target（取 `target.sessionId`，非 `{target}`）；贡献补 `observe`；`register` 带 label 第二参。
+
+> 仍为 rc：挂 npm `rc` 标签，latest/线标签不动。需 0.2.2-rc.5 重验：删除行单条且落归档之后（新位置）。
+
+## 2.0.31-rc.0 (2026-11-28)
+
+**预发布：侧栏会话删除入口换代——落位下移到「归档」之后，并修两处真实 bug。**
+
+- **新面臂（contextMenus）**：宿主 ≥0.2.2-alpha.3 提供 `contextMenus` 服务时，删除行改走新注册面
+  `order:700 + afterContent:true + separatorBefore:true + danger:true`，进 footer 段紧随内置 archive(600)
+  ——这是「下移到归档之后」唯一能跨 items/children/footer 段边界的做法（调 order 挪不过去）。
+- **两臂互斥（修双行 bug）**：`apply` 期按 `ctx.get('contextMenus')` 能力探测三选一分流，同一时刻只装配
+  一条臂（新面 / legacy 席位 / DOM 注入），从根上消灭「两条删除行」竞态；注入臂另加注入后 500ms 复查自我移除兜底。
+- **修 F3 开关各管一半**：可见性统一走 `deleteEntryVisible({directDelete, historyFiles})`——需 `directDelete===true`
+  且 `historyFiles!==false` 才出现，不再出现「行渲染出来、点下去返回子域已关闭」。
+- 新增纯函数 + 类型镜像 + 单测（delete-visibility / context-menus-face / session-menu-ctx）；
+  `PENDING_TTL_MS` 1500→3000 覆盖 0.2.x 菜单慢开。
+
+> ⚠️ rc 预发布：挂 npm `rc` 标签，不动 `latest` 与任何 `dsh-*` 线标签。老宿主（0.1.7）上 `dsh.client.inject`
+> 新增 `@deepseek-ai/dsh-client-ui-context-menu` 是否致 client 半失活仍需装机实测（checklist C2）；验证通过后再晋升正式版。
+
+## 2.0.27 (2026-11-27)
+
+**设置卡真的能改了：写路径打通 · 开关乐观回显 · 列数改滑块 · 面板设置捷径 · star 行换 v2 页脚。**
+
+- **修：设置卡整片禁用（「当前会话无法修改设置（只读挂载）」）**。宿主 settings provider 的 `writable` 恒为 true，只读是插件自己报的：桥的咬合条件写成「有 `register` 才挂」，而 0.1.7+ 宿主没有 `register`。现在按「有写入口」判定（`update` 或 `mutate` 存在即咬合），`register` 降级为老线专属。
+- **修：写进去被宿主拒收（`No configurable plugin entry`）**。根因是 `withVolatile` 的守卫写成 `typeof field === 'object'`，而 schemastery 3.x 的 Schema 实例是 **callable**（`typeof === 'function'`）——守卫恒假，`.volatile()` 一次都没调用，宿主 `volatileForm()` 返回 undefined 后 `describe()` 整条跳过本 entry。放行 function 后五个字段全部标上 volatile。
+- **新增：设置卡乐观回显**。原生 configForms 的 `set` 要等宿主回镜像才更新快照，往返期间 UI 不动（拨了像没拨）。卡内加一层 pending 覆盖：控件立刻按新值渲染，权威快照追上即撤覆盖；写失败撤覆盖回滚并显示「写入未生效」。
+- **改：列数 1–6 改滑块**。六档分段钮换成 `input[type=range]` + 数值读数；拖动过程只改本地草稿不写网络，松手/失焦/键盘松开才落盘。
+- **改：列数由设置快照驱动**。管理台原来只在挂载时读一次 `session-health-status`，设置改了网格不跟；现在 `columns` 走 prop，改完即时重排（prop 缺省保留一次性读取兜底）。
+- **新增：面板头部「设置」钮**。一键跳到 设置→插件（本插件配置卡所在分区）；拿不到设置壳 store 时降级为 3 秒路径提示，不依赖设置快照。
+- **改：star 行换 v2 页脚版式**（kit 真源同步）。一行 `版本 · 短问句 · ⭐ 去点星 · 💬 提 issue`，取消按钮式 ★/× 与分割线；点过任一链接即收敛为中性一行。关闭键升 `dsh.star.<ns>.v2.dismissed`，读到旧键即清、**不迁值**（旧值是「点 ★ 被误写成隐藏」的脏数据）。
+- 文案新键 `panel.settings` / `panel.settings.hint` / `card.columns.value` / `card.saveFailed`，10 语齐。
+- 新增 `scripts/install-local.mjs`（本地构建装进桌面 profile，带备份与产物点名校验）。
+
+## 2.0.26 (2026-11-26)
+
+**设置卡底栏 Star 快车道：★ 直接打开仓库页（不再只静默收起），隐藏独立成 ×。**
+
+- 新增 `src/client/star-row-copy.ts`（由 `_tools/star-row/sync.mjs` 从 kit 真源生成，禁手改）：GitHub 图标 + owner/repo 链接 ｜ 求星话术 ｜ ★ CTA ｜ × 隐藏。
+- **修 S 档旧缺陷**：点 ★ 此前写成 `starDismiss()`，与「别打扰我」合流，仓库页一次都没打开过。现在 ★ 走锚点 click 打开 `REPO_URL`（不写 dismissed），× 才写 `dsh.star.<ns>.dismissed=1` 并收话术与两钮；链接段永留。
+- 真源 `STAR:EXTENDED` 段单源维护，A/L 档副本由 sync 整段剥除，已发布 A/L 仓零 diff。
+- 文案 10 语按 `documentElement.lang` 前缀自选，不依赖宿主 locale 服务；样式只走 `--dsw-alias-*` 令牌与 `currentColor`，零硬色。
+- 契约测试改写：旧断言「点 ★ 只收话术」本身把缺陷锁成了契约，改为「★ 打开仓库页且不写 dismissed / × 才隐藏」。
+
+## 2.0.25
+
+**`/sessions audit` 新增可选进度列（服务缺席零影响）。**
+
+- TUI 命令面在宿主提供 `progressAnchor` 服务时，audit 每行行尾追加 `  <percent>% <done>/<total> · ETA <etaMin>m`（仅 board.enabled 且有 summary；ETA 仅在 etaMin 为数字时显示）。
+- 服务缺席或读取抛错时 `readAnchor` 未定义，audit 输出与旧版逐字符一致；`archived` 子命令不追加进度列。
+- 新增 `tests/tui-anchor.spec.ts`（5 条）：无服务基线、enabled=true 进度/ETA、enabled=false 不追加、抛错退化、archived 不受影响。
+
+## 2.0.24
+
+**管理台三件事：行内删除 / 移动工作区（带履历）/ 每行 1–6 列；「复制会话」改回官方叫法「分叉会话」。**
+
+**① 行内删除**：行动作区新增垃圾桶按钮，两步确认（第一次点变红，第二次真删）。
+复用批量清理同一条链路（归档 → 删 → 墓碑 → `.release-backup`），活跃会话由 host 侧 `stopActivity` 停掉再删。
+**不受 `directDelete` 开关限制**——那个开关只管侧栏菜单入口，面板即管理端。
+
+**② 移动工作区 + 移动履历**：官方 `WorkspaceRegistry` 没有跨工区转移接口（工区归属真源是会话 header 的 `cwd`），
+所以本版实现的是**真移动**：
+- 改写 `session.v4.jsonl.zstd` **首帧**的 `cwd`（只动首帧，行数与其余行逐字不变，CRLF 保持）；
+- 把日志目录搬到目标 cwd 对应的 `--projectKey--` 下（`projectKey` 逐字符复刻宿主 `session-persistence-jsonl` 的编码，含 251 截断与分隔符折叠）；
+- **先写新位置（临时名 + 原子 rename + 回读校验 id/cwd）再动旧目录**，任一失败整体回滚；
+- 旧目录整体搬进 `storages/manage-session/move-backup/<id>-<ts>/`，**不硬删**（可整目录搬回）；
+- 首次移动创建 `storages/manage-session/move-ledger.jsonl`，每条记 `ts / sessionId / fromPath / toPath / fromWorkspaceId / toWorkspaceId / from-to projectKey / bytes`。
+- 拒绝条件（任一即拒，零写入）：会话 live、会话已归档、目标工区不存在、目标目录不存在、目标位置已有同名日志。
+- 新增三个 host 方法：`session-workspaces-list` / `session-move-workspace` / `session-move-ledger-list`（均只受总开关管）。
+
+**③ 每行 1–6 列 + 1 列大卡**：设置卡新增「每行会话数」1–6 分段按钮（缺省 3 = 升级前观感）。
+有效列数由纯函数 `resolveColumns(设置, 容器宽)` 裁决：`<760px` 强制 1 列、`<1180px` 最多 2 列、其余按设置；
+容器宽度用 `ResizeObserver` 跟踪。`grid-template-columns` 改成吃 `--dmss-cols` 变量（`repeat()` 只吃整数，没法 `min(var(),2)`）。
+**1 列单独优化**：标题 14px/600、行高 52px、元信息与动作**常显不 hover**、动作右对齐放大。
+
+**④ 文案**：`row.cloneAction` / `row.clone` / `row.cloneFailed` 三键 × 10 语由「复制会话」改为官方叫法「分叉会话」（Fork session 等）；行为不变，仍调 `uiWorkspace.forkSession`。
+
+**新增单测 45 条**：`workspace-move.spec.ts`（12）锁 `projectKey` 逐字符等价、首帧改写、备份、履历；
+`session-move-route.spec.ts`（7）锁拒绝条件与成功路径（真 zstd 日志 + 真 workspace.json，不 mock 磁盘）；
+`columns.spec.ts`（7）覆盖 6 档 × 3 断点 18 组合；其余为路由/派发与既有测试的适配。
+
+## 2.0.23
+
+**修复：改名「存不住」——改完刷新又变回旧标题。**
+
+- 根因三条，全在这一次修掉：
+  1. 旧路径走客户端 `sessions.using(id).binding.session.rename()`，要先 retain 并**打开会话历史**才拿得到 binding；
+  2. 宿主 `sessionTitle.rename` 是 durable 的（追加 `session/title` 事件），但本插件 host 半身的标题 memo（5 min TTL）**不知道要失效**；
+  3. 客户端只做乐观 `setSessions`，任何一次重取都被 ② 的旧 memo 覆盖 —— 用户看到的就是「改完又变回去」。
+- 修法：host 半身新增 `session-rename` 方法，直连宿主 durable 通道 `sessionController.session.rename({sessionId,title})`（不打开会话历史），成功后**主动 `titles.invalidate([id])`** 并回传宿主接受的标题与 `seq`。
+- 客户端 `renameViaHostRoute` 优先走该路由；仅在 `service-unavailable`（老宿主无 `sessionController`）或 `route-unavailable`（老 host 半身无此路由）时降级到旧路径，保证旧线仍能改名。
+- 面板改名成功后改为**重取列表**（不再只改本地数组），保证显示与磁盘一致。
+- 新增 `ROW_ACTION_METHODS`：行内动作只受总开关 `enabled` 约束，关掉历史/体检子域不影响改名。
+- 新增 `tests/session-rename.spec.ts`（5 条）：宿主调用形状 / **memo 失效** / 服务缺席可识别降级 / 宿主抛错不冒泡 / 缺 sessionId 零调用。
+- 新增 `tests/session-rename-route.spec.ts`（5 条）：路由派发、开关语义（关历史子域仍可改名）、payload 校验、错误码透传。
+
+## 2.0.22
+
+**会话管理台单会话动作 + 官方打开能力。**
+
+- 行内新增四个动作按钮（hover/focus 显示，触屏常显）：
+  - **置顶/取消置顶**：调官方 `uiWorkspace.pinSession/unpinSession`，与侧栏同一 `workspaces` 集合；置顶行组内置前（`sortPinnedFirst`）。
+  - **改名**：铅笔图标进入就地输入框，Enter 提交、Esc 取消、空名拒绝；调 `sessions.using(…rename)` 与官方重命名对话框同一条写路径。
+  - **Fork**：调 `uiWorkspace.forkSession`，成功刷新列表并提示子会话 id。
+  - **复制 UUID**：元信息行短 id + 悬浮全 id + 剪贴板复制（`session-` 前缀不丢）。
+- 分组头新增两枚按钮（仅 open-in-app 可用时出现）：
+  - **资源管理器**：调 `POST /open-in-app/open`（Windows explorer / macOS finder / Linux filemanager）。
+  - **Git**：优先 `gitbash`，退 GitHub Desktop/Fork/SourceTree 等。
+- 归档行：置顶/改名/Fork 不可点并悬浮提示。
+- 服务缺席（旧宿主 <0.1.7）：动作按钮不渲染，面板绝不白屏。
+- 新增 `src/client/session-actions.ts`、`src/client/open-in-app.ts` 及对应单测。
 
 **修复：编码名会话（`im:` / `imu:`）删除不彻底——记账清了、目录还在。**
 
@@ -8,6 +270,14 @@
 - 修法：宿主侧补上与宿主同构的 `encodeSegment` / `decodeSegment`；目录索引同时注册 `原名 / 剥前缀 / 解码 id / 解码剥前缀` 四个键，`locateSessionUsage` 与投影缓存文件查找都按候选命中。
 - 顺带修好：`im:` 会话的标题读取（缓存文件名也是编码名，过去必然 miss）。
 - 实测：本机墓碑区 9 条里有 2 条正是这类（`E:\test\doresearch` 的两个微信 DM），升级后会在「清理」页签显示为待清理，可一键重试删除。
+
+**设置卡新增面板常驻 Star 快车道（求星不打扰）。**
+
+- 插件设置卡抽屉底部一行：GitHub 单色图标 + `drscrewdriver/dsh-manage-session` 链接（新标签页打开）｜ 一句求星话术 ｜ `★ 留颗 Star` 钮。
+- 点钮写入 `localStorage dsh.star.manage-session.dismissed=1`：只收话术与按钮，**仓库链接常驻**；刷新/升级都不复活话术。
+- 话术 10 语随宿主 `documentElement.lang` 前缀切换；无弹窗、无浮层、无 toast。
+- 行组件由 `_tools/star-row` 单源生成（`sync.mjs --check` 防漂移），本包 `src/client/star-row-copy.ts` 只是生成副本。
+- 新增 `tests/star-row.spec.ts` 固化四条行为契约：渲染/链接属性（`target=_blank rel=noreferrer`）/10 语切换与英文回落/点钮后只收话术、刷新后只剩链接。
 
 ## 2.0.20
 
