@@ -875,16 +875,39 @@ export async function moveSessionToWorkspace(runtime: StewardRuntime, payload: u
 
 /**
  * 读 live 会话 id 集合（宿主 `sessions.list()` 快照）。服务缺席返回 undefined。
+ *
+ * **宿主 0.2.x 的签名是 `list(): Session[]`**（`@deepseek-ai/dsh-session`
+ * `lib/types/index.d.ts`），不是 `{ byId }`。此前只读 `snap.byId` → 永远
+ * `undefined` → live 守卫恒不生效（issue #6）：打开中的会话也能被搬走，宿主
+ * 内存里还是旧 cwd，正是截断与 `SESSION_QUERY_SOURCE_CONFLICT` 的来源。
+ * 数组是主形态；`Map` / `{ byId }` 仅作老宿主兼容，且必须显式判空。
  * @param runtime - 运行时依赖。
  */
 function readLiveSessionIds(runtime: StewardRuntime): ReadonlySet<string> | undefined {
   try {
-    const svc = runtime.ctx?.get('sessions') as { list?(): { byId?: unknown } } | undefined
+    const svc = runtime.ctx?.get('sessions') as { list?(): unknown } | undefined
     const snap = svc?.list?.()
-    if (snap === undefined) return undefined
-    const raw = snap.byId
-    if (raw instanceof Map) return new Set([...raw.keys()] as string[])
-    if (raw !== null && typeof raw === 'object') return new Set(Object.keys(raw as Record<string, unknown>))
+    if (snap === undefined || snap === null) return undefined
+    const collect = (value: unknown): string[] => {
+      if (typeof value === 'string') return [value]
+      if (value === null || typeof value !== 'object') return []
+      const id = (value as { id?: unknown; sessionId?: unknown }).id
+      if (typeof id === 'string' && id !== '') return [id]
+      const sessionId = (value as { sessionId?: unknown }).sessionId
+      if (typeof sessionId === 'string' && sessionId !== '') return [sessionId]
+      return []
+    }
+    if (Array.isArray(snap)) {
+      return new Set(snap.flatMap(collect))
+    }
+    if (snap instanceof Map) return new Set([...snap.keys()].filter((k): k is string => typeof k === 'string'))
+    const byId = (snap as { byId?: unknown }).byId
+    if (byId instanceof Map) return new Set([...byId.keys()].filter((k): k is string => typeof k === 'string'))
+    if (byId !== null && typeof byId === 'object') return new Set(Object.keys(byId as Record<string, unknown>))
+    // 其它可迭代形态（Set/Map 之外的老宿主快照）
+    if (typeof (snap as Iterable<unknown>)[Symbol.iterator] === 'function') {
+      return new Set([...(snap as Iterable<unknown>)].flatMap(collect))
+    }
     return undefined
   } catch {
     return undefined

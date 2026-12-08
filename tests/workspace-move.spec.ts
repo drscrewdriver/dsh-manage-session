@@ -15,9 +15,11 @@ import {
   moveLedgerPath,
   moveSessionLog,
   projectKey,
+  readLogText,
   readMoveLedger,
   readWorkspaceRows,
   rewriteHeaderCwd,
+  splitZstdFrames,
 } from '../src/host/workspace/move.ts'
 
 const SESSION = 'session-11112222-3333-4444-5555-666677778888'
@@ -167,6 +169,84 @@ describe('moveSessionLog', () => {
     const moved = join(out.toPath, 'session.v4.jsonl')
     expect(existsSync(moved)).toBe(true)
     expect(JSON.parse(readFileSync(moved, 'utf8').split('\n')[0]!).cwd).toBe('E:\\b')
+  })
+})
+
+describe('多帧 zstd 日志（issue #6）', () => {
+  /**
+   * 造一份「header 一帧 + 每批事件一帧」的会话日志，与宿主
+   * `session-persistence-jsonl` 的真实形态一致。
+   */
+  function seedMultiFrame(dshHome: string, cwd: string, eventCount: number): { file: string; frames: Buffer[] } {
+    const dir = join(dshHome, 'sessions', projectKey(cwd), SESSION)
+    mkdirSync(dir, { recursive: true })
+    const header = JSON.stringify({ type: 'session', version: 4, id: SESSION, createdAt: 1, cwd })
+    const frames = [zstdCompressSync(Buffer.from(`${header}\n`, 'utf8'))]
+    for (let seq = 1; seq <= eventCount; seq += 1) {
+      const line = JSON.stringify({ type: 'session/tool', seq, text: `事件 ${seq}` })
+      frames.push(zstdCompressSync(Buffer.from(`${line}\n`, 'utf8')))
+    }
+    const file = join(dir, 'session.v4.jsonl.zstd')
+    writeFileSync(file, Buffer.concat(frames))
+    return { file, frames }
+  }
+
+  it('读面解出全部帧，不是只解首帧', () => {
+    const dshHome = join(root, 'dsh')
+    const { file } = seedMultiFrame(dshHome, 'E:\\a', 3)
+    const log = locateSessionLog(dshHome, SESSION)!
+    const lines = readLogText(log).split('\n').filter(line => line !== '')
+    // 旧实现只解首帧 → 这里只有 1 行
+    expect(lines).toHaveLength(4)
+    expect(lines[3]).toContain('事件 3')
+    // 拆帧结果自洽：逐帧解压后与整篇一致
+    const frames = splitZstdFrames(readFileSync(file))
+    expect(frames).toHaveLength(4)
+    expect(Buffer.concat(frames.map(f => zstdDecompressSync(f))).toString('utf8')).toBe(readLogText(log))
+  })
+
+  it('移动后帧数不变，除首帧外每一帧字节不变', () => {
+    const dshHome = join(root, 'dsh')
+    const src = 'E:\\a'
+    const dst = 'E:\\b'
+    const { frames } = seedMultiFrame(dshHome, src, 4)
+    const log = locateSessionLog(dshHome, SESSION)!
+
+    const out = moveSessionLog({
+      log, targetCwd: dst, dshHome, sessionId: SESSION,
+      backupRoot: join(dshHome, 'bk'), stamp: 'M1',
+    })
+
+    expect(out.frames).toBe(frames.length)
+    const moved = readFileSync(join(out.toPath, 'session.v4.jsonl.zstd'))
+    const outFrames = splitZstdFrames(moved)
+    expect(outFrames).toHaveLength(frames.length)
+    for (let i = 1; i < frames.length; i += 1) {
+      expect(outFrames[i]!.equals(frames[i]!)).toBe(true)
+    }
+
+    // 事件内容一个字不少，首行 cwd 已改
+    const text = Buffer.concat(outFrames.map(f => zstdDecompressSync(f))).toString('utf8')
+    const lines = text.split('\n').filter(line => line !== '')
+    expect(lines).toHaveLength(frames.length)
+    expect(JSON.parse(lines[0]!)).toMatchObject({ type: 'session', id: SESSION, cwd: dst })
+    expect(lines[4]).toContain('事件 4')
+    // bytes 记的是解压后全文长度（修复前这里会记成 222 那种首帧长度）
+    expect(out.bytes).toBe(Buffer.byteLength(text, 'utf8'))
+  })
+
+  it('帧结构坏掉时拒绝改写，不留半截新目录', () => {
+    const dshHome = join(root, 'dsh')
+    const src = 'E:\\a'
+    const dir = join(dshHome, 'sessions', projectKey(src), SESSION)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'session.v4.jsonl.zstd'), Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x01]))
+    const log = locateSessionLog(dshHome, SESSION)!
+    expect(() => moveSessionLog({
+      log, targetCwd: 'E:\\b', dshHome, sessionId: SESSION,
+      backupRoot: join(dshHome, 'bk'), stamp: 'M2',
+    })).toThrow(/zstd/)
+    expect(existsSync(join(dshHome, 'sessions', projectKey('E:\\b'), SESSION))).toBe(false)
   })
 })
 

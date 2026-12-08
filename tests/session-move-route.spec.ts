@@ -62,9 +62,9 @@ function runtime(input: { live?: string[]; archived?: string[] } = {}): StewardR
     ctx: {
       get(name: string) {
         if (name === 'sessions') {
-          const byId: Record<string, unknown> = {}
-          for (const id of input.live ?? []) byId[id] = {}
-          return { list: () => ({ byId }) }
+          // 宿主 0.2.x 的真实形态：list(): Session[]（不是 { byId }）。
+          // 按 byId 造桩会把 live 守卫的 bug 一起钉进断言里（issue #6）。
+          return { list: () => (input.live ?? []).map(id => ({ id })) }
         }
         if (name === 'sessionController') return undefined
         return undefined
