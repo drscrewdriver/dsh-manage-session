@@ -150,14 +150,100 @@ export function locateSessionLog(dshHome: string, sessionId: string): LocatedLog
   return undefined
 }
 
-/** 读日志文本（自动解 zstd）。 */
+/** zstd 帧魔数（RFC 8878 §3.1.1）。 */
+const ZSTD_MAGIC = 0xfd2fb528
+
+/**
+ * 是否是 skippable 帧（`0x184D2A50`–`0x184D2A5F`，高 28 位相同）。
+ * @param frame - 一帧原始字节。
+ */
+function isSkippableFrame(frame: Buffer): boolean {
+  return frame.length >= 4 && (frame.readUInt32LE(0) & 0xfffffff0) === 0x184d2a50
+}
+
+/**
+ * 把 zstd 容器拆成帧（含 skippable 帧）。
+ *
+ * **为什么必须自己拆**：`zstdDecompressSync` 对多帧容器只解第一帧（Node
+ * 22.22 / 24 实测：拼两帧输入只返回第一帧的内容；流式 API 同样停在首帧）。
+ * 宿主写会话日志的形态正是「header 一帧 + 每批事件再追加一帧」，所以整文件
+ * 直接解压会静默丢掉全部事件 —— 这就是 issue #6 里 90 帧会话被写成 187 B 的
+ * 根因。拆帧只读块头、不解压，成本是 O(帧数)。
+ * @param raw - 容器字节。
+ * @returns 逐帧的原始切片（顺序与文件一致）。
+ * @throws 魔数不符 / 帧头与块头越界 / 保留块类型 —— 宁可报错也不静默截断。
+ */
+export function splitZstdFrames(raw: Buffer): Buffer[] {
+  const frames: Buffer[] = []
+  let off = 0
+  while (off < raw.length) {
+    const start = off
+    if (off + 4 > raw.length) throw new Error('zstd 容器尾部落单：剩余字节不足一个魔数')
+    const magic = raw.readUInt32LE(off)
+    off += 4
+    if ((magic & 0xfffffff0) === 0x184d2a50) {
+      if (off + 4 > raw.length) throw new Error('zstd skippable 帧缺少长度字段')
+      const size = raw.readUInt32LE(off)
+      off += 4 + size
+      if (off > raw.length) throw new Error('zstd skippable 帧长度越界')
+      frames.push(raw.subarray(start, off))
+      continue
+    }
+    if (magic !== ZSTD_MAGIC) throw new Error(`zstd 帧魔数不符（字节偏移 ${start}）`)
+    // Frame_Header_Descriptor
+    const descriptor = raw.readUInt8(off)
+    off += 1
+    if ((descriptor & 0x08) !== 0) throw new Error('zstd 帧头保留位非零')
+    const fcsFlag = (descriptor >> 6) & 0x03
+    const singleSegment = (descriptor & 0x20) !== 0
+    const hasChecksum = (descriptor & 0x04) !== 0
+    const dictFlag = descriptor & 0x03
+    if (!singleSegment) off += 1 // Window_Descriptor
+    off += dictFlag === 3 ? 4 : dictFlag // Dictionary_ID
+    off += fcsFlag === 0 ? (singleSegment ? 1 : 0) : [0, 2, 4, 8][fcsFlag]!
+    // Blocks
+    for (;;) {
+      if (off + 3 > raw.length) throw new Error('zstd 块头越界')
+      const header = raw.readUIntLE(off, 3)
+      off += 3
+      const last = (header & 0x01) === 0x01
+      const type = (header >> 1) & 0x03
+      const size = header >> 3
+      if (type === 3) throw new Error('zstd 块类型为保留值（数据不可信）')
+      // RLE 块体只有 1 字节，与 size 无关；Raw / Compressed 块体就是 size
+      off += type === 1 ? 1 : size
+      if (off > raw.length) throw new Error('zstd 块体越界')
+      if (last) break
+    }
+    if (hasChecksum) off += 4
+    if (off > raw.length) throw new Error('zstd 帧尾（含校验和）越界')
+    frames.push(raw.subarray(start, off))
+  }
+  if (frames.length === 0) throw new Error('zstd 容器里没有任何帧')
+  return frames
+}
+
+/**
+ * 逐帧解压并拼回完整字节（skippable 帧不贡献内容）。
+ * @param frames - `splitZstdFrames` 的结果。
+ */
+function decodeZstdFrames(frames: readonly Buffer[]): Buffer {
+  const parts: Buffer[] = []
+  for (const frame of frames) {
+    if (isSkippableFrame(frame)) continue
+    parts.push(zstdDecompressSync(frame))
+  }
+  return Buffer.concat(parts)
+}
+
+/** 读日志文本（自动解 zstd；多帧容器逐帧解压后拼接）。 */
 export function readLogText(log: LocatedLog): string {
   const raw = readFileSync(log.file)
   if (!log.compressed) return raw.toString('utf8')
-  return zstdDecompressSync(raw).toString('utf8')
+  return decodeZstdFrames(splitZstdFrames(raw)).toString('utf8')
 }
 
-/** 写日志文本（按原压缩形态回写）。 */
+/** 写日志文本（按原压缩形态回写；压缩路径压成单帧，仅供整篇重写用）。 */
 export function writeLogText(log: LocatedLog, text: string): Buffer {
   return log.compressed ? zstdCompressSync(Buffer.from(text, 'utf8')) : Buffer.from(text, 'utf8')
 }
@@ -167,6 +253,31 @@ export interface LogHeader {
   cwd?: string
   id?: string
   [key: string]: unknown
+}
+
+/**
+ * 解析并校验首行 session header。
+ * @param jsonText - 首行文本（不含换行）。
+ * @param targetCwd - 目标工区路径。
+ * @returns 原 header / 改写后的 header / 原 cwd。
+ * @throws 不是合法 JSON / 不是 session header / id 缺失。
+ */
+function parseHeaderLine(
+  jsonText: string,
+  targetCwd: string,
+): { header: LogHeader; next: LogHeader; fromCwd: string } {
+  let header: LogHeader
+  try {
+    header = JSON.parse(jsonText) as LogHeader
+  } catch {
+    throw new Error('会话日志首行不是合法 JSON，拒绝改写')
+  }
+  if (header === null || typeof header !== 'object' || header.type !== 'session') {
+    throw new Error('会话日志首行不是 session header，拒绝改写')
+  }
+  if (typeof header.id !== 'string' || header.id === '') throw new Error('会话 header 缺少 id，拒绝改写')
+  const fromCwd = typeof header.cwd === 'string' ? header.cwd : ''
+  return { header, next: { ...header, cwd: targetCwd }, fromCwd }
 }
 
 /**
@@ -183,22 +294,36 @@ export function rewriteHeaderCwd(text: string, targetCwd: string): { text: strin
   const lines = text.split(eol)
   const first = lines[0]
   if (first === undefined || first.trim() === '') throw new Error('会话日志首行为空，拒绝改写')
-  let header: LogHeader
-  try {
-    header = JSON.parse(first) as LogHeader
-  } catch {
-    throw new Error('会话日志首行不是合法 JSON，拒绝改写')
-  }
-  if (header === null || typeof header !== 'object' || header.type !== 'session') {
-    throw new Error('会话日志首行不是 session header，拒绝改写')
-  }
-  if (typeof header.id !== 'string' || header.id === '') throw new Error('会话 header 缺少 id，拒绝改写')
-  const fromCwd = typeof header.cwd === 'string' ? header.cwd : ''
-  const next: LogHeader = { ...header, cwd: targetCwd }
+  const { next, fromCwd } = parseHeaderLine(first, targetCwd)
   const nextLines = [JSON.stringify(next), ...lines.slice(1)]
   const out = nextLines.join(eol)
   if (nextLines.length !== lines.length) throw new Error('改写后行数变化，拒绝写入')
   return { text: out, header: next, fromCwd }
+}
+
+/**
+ * 只改写**解压后字节流**的首行 cwd，首行之后的字节原样保留。
+ *
+ * 压缩路径专用：改完重新压成帧，再与其余原始帧拼接，这样「除首帧外每一帧
+ * 字节不变」是可断言的事实，而不是靠再压一遍赌稳定性。
+ * @param buf - 单帧解压后的字节。
+ * @param targetCwd - 目标工区路径。
+ * @returns 改写后的字节、新 header、原 cwd。
+ */
+function rewriteFirstLineBytes(
+  buf: Buffer,
+  targetCwd: string,
+): { buf: Buffer; header: LogHeader; fromCwd: string } {
+  const lf = buf.indexOf(0x0a)
+  const lineEnd = lf === -1 ? buf.length : lf
+  const hasCr = lineEnd > 0 && buf[lineEnd - 1] === 0x0d
+  const jsonText = buf.subarray(0, hasCr ? lineEnd - 1 : lineEnd).toString('utf8')
+  if (jsonText.trim() === '') throw new Error('会话日志首行为空，拒绝改写')
+  const { next, fromCwd } = parseHeaderLine(jsonText, targetCwd)
+  const eol = lf === -1 ? '' : hasCr ? '\r\n' : '\n'
+  const head = Buffer.from(`${JSON.stringify(next)}${eol}`, 'utf8')
+  const tail = lf === -1 ? Buffer.alloc(0) : buf.subarray(lf + 1)
+  return { buf: Buffer.concat([head, tail]), header: next, fromCwd }
 }
 
 /** 一次移动操作的结果（落盘层面）。 */
@@ -210,6 +335,8 @@ export interface MoveOutcome {
   fromProjectKey: string
   toProjectKey: string
   bytes: number
+  /** 压缩日志的帧数（未压缩后端为 undefined）。移动前后必须相等。 */
+  frames?: number
   /** 备份目录（旧目录整体搬到这里，不硬删）。 */
   backupDir: string
 }
@@ -231,11 +358,39 @@ export function moveSessionLog(input: {
   stamp: string
 }): MoveOutcome {
   const { log, targetCwd, dshHome, sessionId, backupRoot, stamp } = input
-  const text = readLogText(log)
-  const rewritten = rewriteHeaderCwd(text, targetCwd)
+  const raw = readFileSync(log.file)
+
+  // ① 生成新内容 + 期望全文（期望全文用于回读校验，不是「首行对就算过」）
+  let payload: Buffer
+  let expectedText: string
+  let sourceFrames: Buffer[] | undefined
+  let firstDataFrame = -1
+  let rewrittenHeader: LogHeader
+  let fromCwd: string
+  if (log.compressed) {
+    sourceFrames = splitZstdFrames(raw)
+    firstDataFrame = sourceFrames.findIndex(frame => !isSkippableFrame(frame))
+    if (firstDataFrame < 0) throw new Error('会话日志容器里没有数据帧，拒绝改写')
+    const expected = rewriteHeaderCwd(decodeZstdFrames(sourceFrames).toString('utf8'), targetCwd)
+    expectedText = expected.text
+    rewrittenHeader = expected.header
+    fromCwd = expected.fromCwd
+    // 只重压首帧：其余帧原样拼接 → 字节级可断言「没动过」
+    const frameText = zstdDecompressSync(sourceFrames[firstDataFrame]!)
+    const rewrittenFrame = rewriteFirstLineBytes(frameText, targetCwd)
+    const frames = [...sourceFrames]
+    frames[firstDataFrame] = zstdCompressSync(rewrittenFrame.buf)
+    payload = Buffer.concat(frames)
+  } else {
+    const expected = rewriteHeaderCwd(raw.toString('utf8'), targetCwd)
+    expectedText = expected.text
+    rewrittenHeader = expected.header
+    fromCwd = expected.fromCwd
+    payload = Buffer.from(expectedText, 'utf8')
+  }
 
   const targetKey = projectKey(targetCwd)
-  const fromKey = projectKey(rewritten.fromCwd === '' ? targetCwd : rewritten.fromCwd)
+  const fromKey = projectKey(fromCwd === '' ? targetCwd : fromCwd)
   const targetProjectDir = join(dshHome, 'sessions', targetKey)
   mkdirSync(targetProjectDir, { recursive: true })
   // 复用原会话目录名（通常就是 id 或裸 id；保持宿主既有命名）
@@ -246,17 +401,32 @@ export function moveSessionLog(input: {
 
   if (existsSync(targetFile)) throw new Error(`目标位置已存在同名日志：${targetFile}`)
 
-  const bytes = Buffer.byteLength(rewritten.text, 'utf8')
+  const bytes = Buffer.byteLength(expectedText, 'utf8')
   try {
     mkdirSync(targetDir, { recursive: true })
-    writeFileSync(tmpFile, writeLogText(log, rewritten.text))
+    writeFileSync(tmpFile, payload)
     // 原子落地：同目录 rename 不会跨盘
     renameSync(tmpFile, targetFile)
-    // 回读校验：解压后首帧 id 与 cwd 都要对
-    const verify = readLogText({ ...log, file: targetFile })
-    const firstLine = verify.split(verify.includes('\r\n') ? '\r\n' : '\n')[0] ?? ''
+    // 回读校验（issue #6 的教训：只看首行等于不校验）
+    const written = readFileSync(targetFile)
+    if (log.compressed) {
+      const outFrames = splitZstdFrames(written)
+      if (outFrames.length !== sourceFrames!.length) {
+        throw new Error(`新日志帧数变化（${sourceFrames!.length} → ${outFrames.length}），拒绝认为成功`)
+      }
+      for (let i = 0; i < outFrames.length; i += 1) {
+        if (i === firstDataFrame) continue
+        if (!outFrames[i]!.equals(sourceFrames![i]!)) throw new Error(`新日志第 ${i} 帧字节发生变化，拒绝认为成功`)
+      }
+      if (decodeZstdFrames(outFrames).toString('utf8') !== expectedText) {
+        throw new Error('新日志解压内容与预期不一致（疑似截断），拒绝认为成功')
+      }
+    } else if (written.toString('utf8') !== expectedText) {
+      throw new Error('新日志内容与预期不一致（疑似截断），拒绝认为成功')
+    }
+    const firstLine = expectedText.split(expectedText.includes('\r\n') ? '\r\n' : '\n')[0] ?? ''
     const verified = JSON.parse(firstLine) as LogHeader
-    if (verified.id !== rewritten.header.id || verified.cwd !== targetCwd) {
+    if (verified.id !== rewrittenHeader.id || verified.cwd !== targetCwd) {
       throw new Error('新日志回读校验失败（id 或 cwd 不符）')
     }
   } catch (err) {
@@ -290,10 +460,11 @@ export function moveSessionLog(input: {
   return {
     fromPath: movedFromPath,
     toPath: targetDir,
-    fromCwd: rewritten.fromCwd,
+    fromCwd,
     fromProjectKey: fromKey,
     toProjectKey: targetKey,
     bytes,
+    ...(sourceFrames === undefined ? {} : { frames: sourceFrames.length }),
     backupDir,
   }
 }
@@ -309,6 +480,10 @@ export interface MoveLedgerEntry {
   fromProjectKey: string
   toProjectKey: string
   bytes: number
+  /** 压缩日志的帧数（未压缩后端不写）。 */
+  frames?: number
+  /** 移动前是否处于归档态（#4：归档会话也可以移动）。 */
+  priorArchived?: boolean
 }
 
 /** 履历文件路径。 */

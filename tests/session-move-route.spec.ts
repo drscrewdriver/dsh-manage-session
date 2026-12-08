@@ -62,9 +62,9 @@ function runtime(input: { live?: string[]; archived?: string[] } = {}): StewardR
     ctx: {
       get(name: string) {
         if (name === 'sessions') {
-          const byId: Record<string, unknown> = {}
-          for (const id of input.live ?? []) byId[id] = {}
-          return { list: () => ({ byId }) }
+          // 宿主 0.2.x 的真实形态：list(): Session[]（不是 { byId }）。
+          // 按 byId 造桩会把 live 守卫的 bug 一起钉进断言里（issue #6）。
+          return { list: () => (input.live ?? []).map(id => ({ id })) }
         }
         if (name === 'sessionController') return undefined
         return undefined
@@ -114,9 +114,9 @@ describe('session-move-workspace 拒绝条件', () => {
     expect(existsSync(join(dshHome, 'sessions', projectKey(DST), SESSION))).toBe(false)
   })
 
-  it('归档会话拒绝', async () => {
-    const res = await reject({ archived: [SESSION] }, { sessionId: SESSION, targetWorkspaceId: 'w-dst' })
-    expect(res.code).toBe('session-archived')
+  it('归档不再是拒绝条件，但归档 + live 仍按 live 拒（#4）', async () => {
+    const res = await reject({ archived: [SESSION], live: [SESSION] }, { sessionId: SESSION, targetWorkspaceId: 'w-dst' })
+    expect(res.code).toBe('session-live')
   })
 
   it('找不到日志 → log-not-found', async () => {
@@ -131,7 +131,8 @@ describe('session-move-workspace 成功路径', () => {
     const res = (await handleMethod('session-move-workspace', {
       sessionId: SESSION, targetWorkspaceId: 'w-dst',
     }, runtime())) as {
-      ok: boolean; to?: { workspaceId: string; path: string }; ledgerPath?: string; backupDir?: string; bytes?: number
+      ok: boolean; to?: { workspaceId: string; path: string }; ledgerPath?: string; backupDir?: string
+      bytes?: number; frames?: number; priorArchived?: boolean
     }
     expect(res.ok).toBe(true)
     expect(res.to).toMatchObject({ workspaceId: 'w-dst', path: DST })
@@ -160,6 +161,9 @@ describe('session-move-workspace 成功路径', () => {
       toProjectKey: projectKey(DST),
     })
     expect(typeof entry.bytes).toBe('number')
+    // 单帧日志也走帧校验；未归档会话的履历记 priorArchived=false
+    expect(res.frames).toBe(1)
+    expect(entry.priorArchived).toBe(false)
 
     // 备份目录里有旧日志
     expect(existsSync(join(res.backupDir!, SESSION, 'session.v4.jsonl.zstd'))).toBe(true)
@@ -170,6 +174,18 @@ describe('session-move-workspace 成功路径', () => {
     }
     expect(ledger.ok).toBe(true)
     expect(ledger.items[0]!.sessionId).toBe(SESSION)
+  })
+
+  it('归档会话可以移动，履历记 priorArchived（#4）', async () => {
+    const res = (await handleMethod('session-move-workspace', {
+      sessionId: SESSION, targetWorkspaceId: 'w-dst',
+    }, runtime({ archived: [SESSION] }))) as { ok: boolean; priorArchived?: boolean; to?: { workspaceId: string } }
+    expect(res.ok).toBe(true)
+    expect(res.priorArchived).toBe(true)
+    expect(res.to?.workspaceId).toBe('w-dst')
+    const entry = JSON.parse(readFileSync(moveLedgerPath(dshHome), 'utf8').trim().split('\n')[0]!) as Record<string, unknown>
+    expect(entry.priorArchived).toBe(true)
+    expect(existsSync(join(dshHome, 'sessions', projectKey(DST), SESSION))).toBe(true)
   })
 
   it('移回原工区是第二次移动，履历累计两条', async () => {

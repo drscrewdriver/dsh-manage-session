@@ -71,7 +71,9 @@
     "test": "vitest run",
     "session-purge": "node scripts/session-purge.mjs",
     "test:client": "node tests/client-store.test.mjs && node --import tsx tests/client-locales.test.mjs && node --import tsx tests/client-open-session.test.mjs && node --import tsx tests/client-sse.test.mjs && node --import tsx tests/client-filter.test.mjs && node --import tsx tests/client-session-actions.test.mjs && node --import tsx tests/client-open-in-app.test.mjs",
-    "test:release": "node scripts/check-release.mjs"
+    "test:release": "node scripts/check-release.mjs",
+    "check:version": "node scripts/star-version.mjs --check",
+    "prebuild": "node scripts/star-version.mjs"
   },
   "files": [
     "CHANGELOG.ja.md",

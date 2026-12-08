@@ -1,5 +1,31 @@
 # Changelog / 变更日志
 
+## 未发布（Unreleased）
+
+**修复「移动工作区」会把会话内容截断，并放开归档会话移动（#6 / #4）。**
+
+### Fixed
+
+- **多帧 zstd 日志只解首帧 → 移动后会话被静默截断（#6）。** 宿主写
+  `session.v4.jsonl.zstd` 是「header 一帧 + 每批事件再追加一帧」的多帧容器，而
+  `zstdDecompressSync`（以及流式 API）在多帧输入上只返回第一帧。旧实现整文件解压 →
+  只拿到 222 B 的 header，改写后压成单帧写回，90 帧 / 1.45 MB 的会话被写成 187 B；
+  回读校验只解析首行 header，于是插件报成功。现在：新增 `splitZstdFrames()` 按帧头和
+  块头拆容器、逐帧解压，容器结构异常一律报错；移动改为**只重压首帧**，其余帧原样拼接；
+  回读校验升级为「帧数不变 + 除首帧外字节不变 + 解压全文逐字一致」。
+- **live 守卫恒不生效（同一份报告）。** 宿主 `SessionsService.list()` 的签名是
+  `list(): Session[]`，代码却读 `snap.byId` → 永远 `undefined`，打开中的会话也能被
+  搬走，内存里仍是旧 cwd，正是 `SESSION_QUERY_SOURCE_CONFLICT` 的来源。host 与
+  client 两处都改为数组主形态（`Map` / `{byId}` 仅作老宿主兼容）。
+
+### Added
+
+- **归档（历史）会话可以移动工作区（#4）。** 归档集合落在
+  `~/.dsh/storages/workspace.json` 的 `global.archivedSessionIds`（平铺列表，按
+  session id 记账），与工区无关，所以移动只改 header `cwd`、归档身份不丢；原先「归档
+  槽位绑在原工区」的拒绝理由与存储实际不符。管理台的移动按钮现在只对 live 会话置灰；
+  履历新增 `priorArchived`，并同时记录 `frames`（帧数）便于事后对账。
+
 ## 2.1.1 (2026-12-04)
 
 **新增：共享 provider 注册表 —— 删除能力不再由单个实现独占。**

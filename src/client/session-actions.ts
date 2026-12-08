@@ -61,15 +61,30 @@ export function readArchivedIds(get: ServiceGetter): ReadonlySet<string> {
 /**
  * 从 sessions.list() 快照读取 live session id 集合。
  * 服务缺席/异常 → undefined（表示"未知"，由 capabilitiesOf 处理）。
+ *
+ * 宿主 0.2.x 的 `list()` 返回 `Session[]`（数组），不是 `{ byId }`；只认 byId
+ * 会让 live 判定恒为「无」→ 打开中的会话被当成可操作（与 host 侧同一处
+ * 错误，issue #6）。
  */
 export function readLiveIds(get: ServiceGetter): ReadonlySet<string> | undefined {
   try {
-    const svc = get('sessions') as { list?(): { byId?: unknown } } | undefined
+    const svc = get('sessions') as { list?(): unknown } | undefined
     const snap = svc?.list?.()
-    if (!snap) return undefined
-    const raw = snap.byId
-    if (raw instanceof Map) return new Set(raw.keys())
-    if (raw !== null && typeof raw === 'object') return new Set(Object.keys(raw))
+    if (snap === undefined || snap === null) return undefined
+    const collect = (value: unknown): string[] => {
+      if (typeof value === 'string') return [value]
+      if (value === null || typeof value !== 'object') return []
+      const id = (value as { id?: unknown }).id
+      if (typeof id === 'string' && id !== '') return [id]
+      const sessionId = (value as { sessionId?: unknown }).sessionId
+      if (typeof sessionId === 'string' && sessionId !== '') return [sessionId]
+      return []
+    }
+    if (Array.isArray(snap)) return new Set(snap.flatMap(collect))
+    if (snap instanceof Map) return new Set([...snap.keys()].filter((k): k is string => typeof k === 'string'))
+    const byId = (snap as { byId?: unknown }).byId
+    if (byId instanceof Map) return new Set([...byId.keys()].filter((k): k is string => typeof k === 'string'))
+    if (byId !== null && typeof byId === 'object') return new Set(Object.keys(byId as Record<string, unknown>))
     return undefined
   } catch {
     return undefined
