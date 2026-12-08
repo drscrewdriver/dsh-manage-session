@@ -16,7 +16,7 @@
 
 > Plugin DeepSeek Harness (DSH) mantenido por la comunidad, no es un producto oficial de DeepSeek AI.
 
-Este documento describe **2.1.2**. Cambios publicados en el [registro](CHANGELOG.md).
+Este documento describe **2.1.3-rc.0**. Cambios publicados en el [registro](CHANGELOG.md).
 
 ## Funcionalidad
 

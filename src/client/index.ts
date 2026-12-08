@@ -25,14 +25,16 @@ import { StewardCardScope, StewardSettingsCard, type CardTranslate } from './car
 import { stewardBridgeScope, withBridgeFallback, type BridgeScope } from './bridge-scope.ts'
 import { dictionaries, translate, type LocaleKey } from './locales.ts'
 import { StewardFooter, StewardPanel, TAB_HEALTH } from './panel.tsx'
-import { openSessionSafely, type OpenSessionOutcome } from './host-api.ts'
+import { callHostAny, openSessionSafely, type OpenSessionOutcome } from './host-api.ts'
 import {
-  SESSION_MENU_DELETE_ID, SESSION_MENU_DELETE_ORDER, SESSION_MENU_SEAT, StewardDeleteMenuItem,
+  SESSION_MENU_DELETE_ID, SESSION_MENU_DELETE_ORDER, SESSION_MENU_MOVE_ID, SESSION_MENU_MOVE_ORDER,
+  SESSION_MENU_SEAT, StewardDeleteMenuItem, StewardMoveMenuItem,
 } from './session-menu.tsx'
 import {
   installLegacySessionMenuDelete, makeDirectDeleteProbe, purgeSessionById,
 } from './session-menu-legacy.ts'
 import { installCtxMenuDelete } from './session-menu-ctx.ts'
+import { CTX_MENU_MOVE_ICON_KEY, MOVE_ICON_SVG, installCtxMenuMove } from './session-menu-move.ts'
 import type { ContextMenusFace } from './context-menus-face.ts'
 
 export { STEWARD_ENTRY_ID, STEWARD_SETTINGS_NAMESPACE, TAB_HEALTH }
@@ -337,16 +339,35 @@ export function apply(ctx: Context): void {
     const readCtxMenus = (): ContextMenusFace | undefined => {
       try { return ctx.get('contextMenus') as ContextMenusFace | undefined } catch { return undefined }
     }
-    const mountNew = (cm: ContextMenusFace): (() => void) => installCtxMenuDelete(cm, {
-      t: (key) => translate((locale as { bind?: (n: string) => CardTranslate } | undefined)?.bind?.(NS), key as Parameters<typeof translate>[1]),
-      runDelete: purgeSessionById,
-      log: (msg) => { console.warn(`[dsh-manage-session] ${msg}`) },
-    })
+    const bindT = (): ((key: string) => string) =>
+      (key) => translate((locale as { bind?: (n: string) => CardTranslate } | undefined)?.bind?.(NS), key as Parameters<typeof translate>[1])
+    const log = (msg: string): void => { console.warn(`[dsh-manage-session] ${msg}`) }
+    // 移动行的执行面：单条集合走批量方法（与面板同一链路，不新造搬盘逻辑）。
+    const runMove = (sessionId: string, workspaceId: string): Promise<void> =>
+      callHostAny('session-move-batch', { sessionIds: [sessionId], targetWorkspaceId: workspaceId })
+        .then((res) => {
+          if (res.ok !== true) log(`ctx move failed: ${res.error ?? 'unknown'}`)
+        })
+    const mountNew = (cm: ContextMenusFace): (() => void) => {
+      const offDelete = installCtxMenuDelete(cm, {
+        t: bindT(),
+        runDelete: purgeSessionById,
+        log,
+      })
+      const offMove = installCtxMenuMove(cm, { t: bindT(), runMove, log })
+      // 两条臂一并 dispose（同一 effect 装配，避免一条切了新面另一条留在 legacy）。
+      return () => { offDelete(); offMove() }
+    }
     const mountLegacy = (): (() => void) => {
       const offSeat = slots.inject(SESSION_MENU_SEAT, () => slots.register(
         { name: SESSION_MENU_SEAT, id: SESSION_MENU_DELETE_ID, order: SESSION_MENU_DELETE_ORDER, locale: NS },
         StewardDeleteMenuItem,
       ), 'dsh-manage-session: session menu delete row')
+      // 移动行：宿主 session-id(450) 之后、删除行(500) 之前（可还原动作在破坏性动作之上）。
+      const offMoveSeat = slots.inject(SESSION_MENU_SEAT, () => slots.register(
+        { name: SESSION_MENU_SEAT, id: SESSION_MENU_MOVE_ID, order: SESSION_MENU_MOVE_ORDER, locale: NS },
+        StewardMoveMenuItem,
+      ), 'dsh-manage-session: session menu move row')
       let offInject: (() => void) | undefined
       if (typeof document !== 'undefined') {
         offInject = installLegacySessionMenuDelete({
@@ -356,7 +377,7 @@ export function apply(ctx: Context): void {
           lang: () => (typeof navigator !== 'undefined' ? navigator.language : undefined),
         })
       }
-      return () => { offSeat(); offInject?.() }
+      return () => { offSeat(); offMoveSeat(); offInject?.() }
     }
 
     const cm0 = readCtxMenus()
@@ -385,7 +406,18 @@ export function apply(ctx: Context): void {
       if (timer !== undefined) clearInterval(timer)
       offLegacy(); offNew?.()
     }
-  }, 'dsh-manage-session: session menu delete arm')
+  }, 'dsh-manage-session: session menu arms')
+
+  // 移动行图标：宿主 `renderSlot('contextMenu.icon', …)` **只认已注册的 key**
+  // （findings F4）。宿主自注册了 workspace.rename/delete/pin/… 但没有「移动」语义，
+  // 故本插件自注册 `dsh-manage-session.move`。缺这段则该行无图标、与相邻行视觉不齐。
+  slots.inject('contextMenu.icon', () => slots.register(
+    { name: 'contextMenu.icon', key: CTX_MENU_MOVE_ICON_KEY },
+    () => createElement('span', {
+      style: { display: 'inline-flex', flex: 'none', width: 16, height: 16, alignItems: 'center' },
+      dangerouslySetInnerHTML: { __html: MOVE_ICON_SVG },
+    }),
+  ), 'dsh-manage-session: context menu move icon')
 
   // 家族节宿主选举（次优先级）：宿主 dsh-thinking-levels 缺席时顶上「起子插件
   // 设置」节。下载量排名低于 session-guard → 宽限期更长，guard 先尝试接管；

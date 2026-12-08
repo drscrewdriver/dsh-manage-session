@@ -1,5 +1,37 @@
 # Changelog / 变更日志
 
+## Unreleased
+
+**新增「移动到工作区」的两条入口：管理台批量移动 + 侧栏「…」菜单子菜单。**
+
+### Added
+
+- **管理台批量移动。** 勾选多条会话后，批量条在「取消归档」与「删除」之间新增
+  「移动到工作区」按钮：选一个目标工区，把勾选的会话全部移过去。批量条按钮顺序保持
+  「破坏性动作最右」（移动属可还原动作）。
+- **侧栏「…」菜单「移动到工作区」子菜单（≥0.2.2-alpha.3）。** 会话行菜单新增一行，
+  展开为原生子菜单直接列出各工作区；当前所在工作区置灰。图标走本插件自注册的
+  `contextMenu.icon` key（宿主没有「移动」语义的图标可借）。
+- **host 新增 `session-move-batch`。** 入参 `{sessionIds[], targetWorkspaceId}`，**逐条
+  串行**调内部 `moveOne`（不复制搬盘逻辑，`moveSessionLog` 的帧数/字节/回读三重校验
+  原样生效）；目标工区只校验一次，失败整批 `ok:false` 且磁盘零改动；每条移动前重读
+  live 快照，live 会话跳过并记入 `failures`（`code:'session-live'`），其余继续；
+  部分失败仍报 `ok:true`（`moved + failures.length === requested`），与
+  `session-history-purge` 的既有口径一致。单条 `session-move-workspace` 的入参/返回
+  形状**未改**。
+
+### Changed
+
+- 移动浮层抽成 `src/client/move-picker.tsx`（`MovePickerOverlay` + `MOVE_PICKER_CSS`），
+  管理台与 legacy 会话菜单行共用；`manage.tsx` 行内图标抽到 `manage-icons.tsx`。
+  两条抽取把 `manage.tsx` 从 1038 行降到 995 行（AGENTS.md 硬规 1 的 1000 行上限）。
+
+### Known gaps
+
+- **≤0.1.5 宿主没有「…」菜单入口。** 那条线的会话菜单是 React 写死的，只能 DOM 注入，
+  而注入臂已为删除写了一套 fiber 取 id 的机制；为移动再复制一套代价不小，且老线用户
+  仍可用管理台行内「移动」按钮。0.1.7–0.2.1 走席位行 + 选择浮层（拿不到原生子菜单）。
+
 ## 2.1.2 (2026-12-08)
 
 **修复「移动工作区」会把会话内容截断，放开归档会话移动，并去掉每次可见性翻弹的空 toast（#6 / #4 / #5）。**

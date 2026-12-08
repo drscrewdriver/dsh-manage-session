@@ -13,6 +13,11 @@ import { createElement, useEffect, useMemo, useRef, useState, type ReactElement 
 import { callHostAny, callSteward, callStewardItems, streamCatalogTitles, type HostSessionItem, type OpenSessionOutcome } from './host-api.ts'
 import { DEFAULT_COLUMNS, normalizeColumns, resolveColumns, type ColumnChoice } from './columns.ts'
 import { translate, type LocaleKey } from './manage-locales.ts'
+import { MovePickerOverlay } from './move-picker.tsx'
+import { composeMoveToast } from './move-toast.ts'
+import {
+  iconBtn, iconPin, iconRename, iconClone, iconCopy, iconFolder, iconGit, iconMove, iconTrash,
+} from './manage-icons.tsx'
 import { matchesCatalogText } from './session-filter.ts'
 import {
   readPinnedIds, readArchivedIds, readLiveIds,
@@ -39,79 +44,6 @@ function fallbackCopy(text: string, onOk: () => void): void {
     document.body.removeChild(ta)
     onOk()
   } catch { /* 失败不抛 */ }
-}
-
-/** 行内动作小图标按钮通用渲染函数。 */
-function iconBtn(
-  key: string, label: string, svg: React.ReactNode, disabled: boolean, disabledTitle: string,
-  onClick: (e: React.MouseEvent) => void,
-): React.ReactElement {
-  return createElement('button', {
-    key,
-    type: 'button',
-    className: 'dmss_iconBtn',
-    'aria-label': label,
-    title: disabled ? disabledTitle : label,
-    disabled,
-    onClick: (e: React.MouseEvent) => { e.stopPropagation(); onClick(e) },
-    onDoubleClick: (e: React.MouseEvent) => { e.stopPropagation() },
-  }, svg)
-}
-
-/** 单色 SVG 动作图标容器（stroke:currentColor，随主题）。 */
-function svgIcon(children: React.ReactNode, filled = false): ReactElement {
-  return createElement('svg', {
-    width: 14, height: 14, viewBox: '0 0 16 16',
-    fill: filled ? 'currentColor' : 'none',
-    stroke: 'currentColor', strokeWidth: 1.5,
-    strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const,
-    'aria-hidden': true,
-  }, children)
-}
-function iconPin(filled: boolean): ReactElement {
-  return svgIcon(createElement('path', { d: 'M8 2.5l3.5 3.5-2 1 1 4.5L8 9.7l-2.5 2.3 1-4.5-2-1z' }), filled)
-}
-function iconRename(): ReactElement {
-  return svgIcon(createElement('path', { d: 'M11 2.5l2.5 2.5L6 12.5 3 13.5l1-3z' }))
-}
-function iconClone(): ReactElement {
-  return svgIcon([
-    createElement('circle', { cx: 4.5, cy: 4, r: 1.6, key: 'a' }),
-    createElement('circle', { cx: 4.5, cy: 12, r: 1.6, key: 'b' }),
-    createElement('circle', { cx: 11.5, cy: 8, r: 1.6, key: 'c' }),
-    createElement('path', { d: 'M4.5 5.6v4.8M6.1 4h2.4a1.5 1.5 0 011.5 1.5v.9', key: 'd' }),
-  ])
-}
-function iconCopy(): ReactElement {
-  return svgIcon([
-    createElement('rect', { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.5, key: 'a' }),
-    createElement('path', { d: 'M10.5 3.5h-8v8', key: 'b' }),
-  ])
-}
-function iconFolder(): ReactElement {
-  return svgIcon(createElement('path', { d: 'M2 4.5h4l1.2 1.4H14V12H2z' }))
-}
-function iconGit(): ReactElement {
-  return svgIcon([
-    createElement('circle', { cx: 5, cy: 4, r: 1.5, key: 'a' }),
-    createElement('circle', { cx: 5, cy: 12, r: 1.5, key: 'b' }),
-    createElement('circle', { cx: 11, cy: 8, r: 1.5, key: 'c' }),
-    createElement('path', { d: 'M5 5.5v5M6.5 4H9a1.5 1.5 0 011.5 1.5v1', key: 'd' }),
-  ])
-}
-/** 移动到工区：文件夹 + 右箭头。 */
-function iconMove(): ReactElement {
-  return svgIcon([
-    createElement('path', { d: 'M2 4.5h4l1.2 1.4H14V12H2z', key: 'a' }),
-    createElement('path', { d: 'M6.5 8.4h3.4M8.6 7l1.4 1.4-1.4 1.4', key: 'b' }),
-  ])
-}
-/** 删除：垃圾桶。 */
-function iconTrash(): ReactElement {
-  return svgIcon([
-    createElement('path', { d: 'M3 4.5h10M6.5 4.5V3h3v1.5', key: 'a' }),
-    createElement('path', { d: 'M4.5 4.5l.7 8h5.6l.7-8', key: 'b' }),
-  ])
 }
 
 /** 样式（幂等注入;类名沿用 dmss_ 前缀,与搜索面板共享视觉语言）。 */
@@ -175,17 +107,7 @@ function injectManageStyles(): () => void {
 .dmss_rowActions{display:flex;align-items:center;gap:3px;opacity:0;transition:opacity .12s;margin-top:2px}
 .dmss_row:hover .dmss_rowActions,.dmss_row:focus-within .dmss_rowActions{opacity:1}
 @media (hover:none){.dmss_rowActions{opacity:1}}
-.dmss_moveMask{position:absolute;inset:0;background:rgba(0,0,0,.28);display:flex;align-items:center;justify-content:center;z-index:20}
-.dmss_moveCard{min-width:320px;max-width:min(520px,92%);max-height:70%;display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:14px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary);box-shadow:0 18px 48px rgba(0,0,0,.28)}
-.dmss_moveTitle{font-size:13px;font-weight:600;line-height:20px}
-.dmss_moveSub{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);word-break:break-all}
-.dmss_moveList{display:flex;flex-direction:column;gap:6px;overflow:auto;min-height:0;padding:2px}
-.dmss_moveRow{display:flex;flex-direction:column;gap:2px;text-align:left;padding:8px 10px;border-radius:9px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:inherit;cursor:pointer;font:inherit}
-.dmss_moveRow:hover{border-color:var(--dsw-alias-state-business-primary)}
-.dmss_moveRow:disabled{opacity:.45;cursor:not-allowed}
-.dmss_moveRowTitle{font-size:12px;line-height:18px;font-weight:500}
-.dmss_moveRowPath{font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary);word-break:break-all}
-.dmss_moveCancel{align-self:flex-end;height:26px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:inherit;cursor:pointer;border-radius:8px;padding:0 12px;font-size:12px}
+/* 移动浮层的规则在 move-picker.tsx 的 MOVE_PICKER_CSS（独立 style 标签，legacy 臂共用）。 */
 .dmss_iconBtn{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:none;border-radius:5px;background:transparent;cursor:pointer;padding:0;color:var(--dsw-alias-label-tertiary);flex:none}
 .dmss_iconBtn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dmss_iconBtn:disabled{cursor:not-allowed;opacity:.4}
@@ -292,9 +214,9 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
   /** 用户设置里的每行个数（来自设置面 `columns`）。 */
   const [colSetting, setColSetting] = useState<number>(() => normalizeColumns(columns ?? DEFAULT_COLUMNS))
   const gridHostRef = useRef<HTMLDivElement | null>(null)
-  /** 移动目标选择浮层（null = 关闭）。 */
+  /** 移动目标选择浮层（null = 关闭）。集合形态：单条行内移动传 `[id]`，批量传 `[...selected]`。 */
   const [movePicker, setMovePicker] = useState<{
-    sessionId: string
+    sessionIds: string[]
     title: string
     rows: { id: string; title: string; path: string }[]
   } | null>(null)
@@ -498,9 +420,11 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
   }
 
   /** 批量动作;删除两步确认。 */
-  const runBatch = (kind: 'archive' | 'unarchive' | 'purge'): void => {
+  const runBatch = (kind: 'archive' | 'unarchive' | 'purge' | 'move'): void => {
     const ids = [...selected]
     if (ids.length === 0 || batch.busy) return
+    // 'move' 不发单批请求：先弹目标选择浮层，选中后走 `handleMove`（session-move-batch）。
+    if (kind === 'move') { openMovePickerBatch(); return }
     if (kind === 'purge' && !confirmPurge) { setConfirmPurge(true); return }
     setConfirmPurge(false)
     setBatch({ busy: true, message: '', ok: true })
@@ -628,34 +552,74 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
 
   /**
    * 打开移动目标选择浮层：拉一次工区表（`session-workspaces-list`）。
-   * 会话已在别的工区 → 该工区标灰（移过去等于原地不动）。
+   * 会话已在别的工区 → 该工区标灰（移过去等于原地不动；批量时不标灰，见渲染处）。
+   * @param sessionIds - 要移动的会话集合（单条行内传 `[id]`，批量传勾选集合）。
+   * @param title - 浮层副标题（单条传会话标题，批量传「已选 N 个」）。
    */
-  const openMovePicker = (item: HostSessionItem): void => {
+  const openMovePicker = (sessionIds: readonly string[], title: string): void => {
+    if (sessionIds.length === 0) return
     void callStewardItems<{ id: string; title: string; path: string }>('session-workspaces-list', {}).then((res) => {
       if (!res.ok) {
         showToast(translate(t, 'move.loadFailed', { error: res.error ?? '?' }), false)
         return
       }
-      setMovePicker({ sessionId: item.sessionId, title: rowTitle(item), rows: res.items })
+      setMovePicker({ sessionIds: [...sessionIds], title, rows: res.items })
     })
   }
 
-  /** 真执行移动：成功后重取列表 + toast（含履历已记）。 */
+  /** 行内单条入口：集合只有一个元素。 */
+  const openMovePickerOne = (item: HostSessionItem): void => {
+    openMovePicker([item.sessionId], rowTitle(item))
+  }
+
+  /** 批量入口：勾选集合 + 「已选 N 个」副标题。 */
+  const openMovePickerBatch = (): void => {
+    const ids = [...selected]
+    openMovePicker(ids, translate(t, 'move.pickerSubBatch', { n: ids.length }))
+  }
+
+  /**
+   * 真执行移动（单条与批量共用）：成功后重取列表 + toast（含履历已记）。
+   *
+   * 走 `session-move-batch`（host 侧串行逐条搬盘，一次往返拿回逐条结果）——
+   * 单条只是集合长度为 1 的特例，不需要第二条链路。
+   * **不做乐观更新**：部分失败时面板必须显示真位置（R1）。
+   */
   const handleMove = (targetWorkspaceId: string): void => {
     const picker = movePicker
     if (picker === null) return
     setMovePicker(null)
-    void callHostAny<{ to?: { title?: string } }>('session-move-workspace', {
-      sessionId: picker.sessionId,
+    const requested = picker.sessionIds.length
+    const target = picker.rows.find(row => row.id === targetWorkspaceId)
+    const targetTitle = target?.title ?? targetWorkspaceId
+    void callHostAny<{
+      moved?: number
+      requested?: number
+      failures?: { sessionId: string; reason?: string; code?: string }[]
+    }>('session-move-batch', {
+      sessionIds: picker.sessionIds,
       targetWorkspaceId,
     }).then((res) => {
-      if (res.ok) {
-        setSessions(null)
-        const target = picker.rows.find(row => row.id === targetWorkspaceId)
-        showToast(translate(t, 'move.done', { title: target?.title ?? targetWorkspaceId }), true)
-      } else {
+      if (res.ok !== true) {
         showToast(translate(t, 'move.failed', { error: res.error ?? '?' }), false)
+        return
       }
+      const moved = res.moved ?? 0
+      // 文案规则在 move-toast.ts（纯函数，可单测）：全成 / 部分失败 / 一条没成
+      // / live 跳过 / 多条失败各自的措辞都在那里。
+      const toast = composeMoveToast({
+        requested,
+        moved,
+        failures: res.failures ?? [],
+        targetTitle,
+        t: (key, params) => translate(t, key as LocaleKey, params),
+      })
+      showToast(toast.text, toast.ok)
+      // 移动是写宿主私有存储：无论成败都重取（成功的那些行位置已经变了）。
+      titleStream.current?.abort()
+      titleStream.current = null
+      setSessions(null)
+      setSelected(new Set())
     })
   }
 
@@ -944,7 +908,7 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
               iconMove(),
               liveIds !== undefined && liveIds.has(item.sessionId),
               translate(t, 'move.liveHint'),
-              () => { openMovePicker(item) }),
+              () => { openMovePickerOne(item) }),
             // 删除：两步确认（第一次点变红，第二次真删）。
             iconBtn('delBtn', translate(t, deleteConfirm === item.sessionId ? 'row.deleteConfirm' : 'row.deleteAction'),
               iconTrash(),
@@ -957,35 +921,22 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
   ]
 
   if (movePicker !== null) {
-    children.push(createElement('div', {
-      key: 'moveMask',
-      className: 'dmss_moveMask',
-      // 点遮罩关闭；点卡片不关（stopPropagation）
-      onClick: () => { setMovePicker(null) },
-    }, createElement('div', {
-      key: 'moveCard',
-      className: 'dmss_moveCard',
-      onClick: (e: { stopPropagation: () => void }) => { e.stopPropagation() },
-    }, [
-      createElement('div', { key: 'title', className: 'dmss_moveTitle' }, translate(t, 'move.action')),
-      createElement('div', { key: 'sub', className: 'dmss_moveSub' }, movePicker.title),
-      createElement('div', { key: 'list', className: 'dmss_moveList' },
-        movePicker.rows.map(row => createElement('button', {
-          key: row.id,
-          type: 'button',
-          className: 'dmss_moveRow',
-          // 已在该工区就不给点（移过去等于不动）
-          disabled: row.path === (sessions ?? []).find(s2 => s2.sessionId === movePicker.sessionId)?.cwd,
-          onClick: () => { handleMove(row.id) },
-        }, [
-          createElement('span', { key: 't', className: 'dmss_moveRowTitle' }, row.title),
-          createElement('span', { key: 'p', className: 'dmss_moveRowPath' }, row.path),
-        ]))),
-      createElement('button', {
-        key: 'cancel', type: 'button', className: 'dmss_moveCancel',
-        onClick: () => { setMovePicker(null) },
-      }, translate(t, 'row.moveCancel')),
-    ])))
+    // 当前所在工区：单条移动时置灰；批量（≥2）不置灰（集合里可能有的在、有的不在，
+    // 置灰会误伤 —— spec §B）。
+    const pickerCwd = movePicker.sessionIds.length === 1
+      ? (sessions ?? []).find(s2 => s2.sessionId === movePicker.sessionIds[0])?.cwd
+      : undefined
+    children.push(createElement(MovePickerOverlay, {
+      key: 'movePicker',
+      title: translate(t, 'move.action'),
+      subtitle: movePicker.title,
+      rows: movePicker.rows,
+      isDisabled: (row) => pickerCwd !== undefined && row.path === pickerCwd,
+      onPick: (row) => { handleMove(row.id) },
+      onCancel: () => { setMovePicker(null) },
+      cancelLabel: translate(t, 'row.moveCancel'),
+      emptyLabel: translate(t, 'move.submenuEmpty'),
+    }))
   }
 
   if (selected.size > 0) {
@@ -1001,6 +952,11 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
         key: 'unarchive', type: 'button', className: 'dmss_actBtn', disabled: batch.busy,
         onClick: () => { runBatch('unarchive') },
       }, translate(t, 'manage.batch.unarchive')),
+      // 移动在「取消归档」之后、「删除」之前：破坏性动作保持最右，移动属可还原动作。
+      createElement('button', {
+        key: 'move', type: 'button', className: 'dmss_actBtn', disabled: batch.busy,
+        onClick: () => { runBatch('move') },
+      }, translate(t, 'move.batch')),
       createElement('button', {
         key: 'purge', type: 'button',
         // 两步确认的第二步：红底白字实心（对齐宿主原生危险按钮，用户定标

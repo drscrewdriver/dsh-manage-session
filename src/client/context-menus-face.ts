@@ -44,6 +44,13 @@ export interface MenuActionLike {
   separatorBefore?: boolean
   /** true → 落 footer 段（在 children 之后）；false/缺省 → items 段。 */
   afterContent?: boolean
+  /** 置灰不可点（宿主 `MenuActionView` 已有该字段；本镜像此前漏了它——
+   *  缺了它「当前工作区置灰」就做不了，findings R6）。 */
+  disabled?: boolean
+  /** 子菜单（宿主 `menuEntries()` 见 `action.children !== undefined` 即渲染为
+   *  `{ submenu: … }`，子项走同一套 `MenuEntry`；`run` 由 registry 的 `select()`
+   *  按 `${parent}/${encodeURIComponent(action.id)}` 复合 id 回调）。 */
+  children?: readonly MenuActionLike[]
   /** 执行动作（宿主实测为 nullary 闭包，一次点击即触发）。 */
   run: () => void | Promise<void>
 }

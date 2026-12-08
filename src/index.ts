@@ -340,7 +340,7 @@ export const HISTORY_METHODS = [
  * 覆盖回旧标题，用户看到的就是「改完又变回去」。这里直连宿主 durable 通道
  * `sessionController.session.rename()`，并在成功后主动失效 memo。
  */
-export const ROW_ACTION_METHODS = ['session-rename', 'session-workspaces-list', 'session-move-workspace', 'session-move-ledger-list'] as const
+export const ROW_ACTION_METHODS = ['session-rename', 'session-workspaces-list', 'session-move-workspace', 'session-move-batch', 'session-move-ledger-list'] as const
 export const HEALTH_METHODS = [
   'session-health-status',
   'session-health-scan',
@@ -779,6 +779,104 @@ export function listWorkspaces(runtime: StewardRuntime): unknown {
 }
 
 /**
+ * 单条移动的结果（`moveOne` 的返回面；单条方法与批量方法共用）。
+ *
+ * `ok:false` 时 `code` 区分失败类别（`log-not-found` / `session-live` / 其它异常），
+ * 批量方法据此填 `failures[].code`，UI 不必解析文案。
+ */
+export interface MoveOneResult {
+  ok: boolean
+  sessionId: string
+  code?: string
+  error?: string
+  from?: { workspaceId: string; path: string }
+  to?: { workspaceId: string; title: string; path: string }
+  ledgerPath?: string
+  backupDir?: string
+  bytes?: number
+  frames?: number
+  priorArchived?: boolean
+}
+
+/**
+ * 搬一条会话（③④⑤ 段：定位日志 + `moveSessionLog` + 履历 + 标题失效）。
+ *
+ * 从 `moveSessionToWorkspace` 抽出（行为逐字节不变）：批量方法逐条串行调它，
+ * 不复制搬盘逻辑——`moveSessionLog` 自带帧数/字节/回读三重校验与失败回滚，
+ * 另写一份就等于把 issue #6 的守护丢掉（findings F1）。
+ *
+ * 前置条件由调用方保证：目标工区已校验存在且目录可达、`sessionId` 非空。
+ * live 判定**不在这里**——批量要逐条重读快照（R2），故留在调用方。
+ * @param runtime - 运行时依赖。
+ * @param sessionId - 会话 id（非空）。
+ * @param target - 目标工区行。
+ * @param rows - 工区表（用于把移动前的 cwd 反查成 workspaceId）。
+ */
+async function moveOne(
+  runtime: StewardRuntime,
+  sessionId: string,
+  target: ReturnType<typeof readWorkspaceRows>[number],
+  rows: ReturnType<typeof readWorkspaceRows>,
+): Promise<MoveOneResult> {
+  // ③ 定位 + 移动
+  const log = locateSessionLog(runtime.dshHome, sessionId)
+  if (log === undefined) {
+    return { ok: false, sessionId, code: 'log-not-found', error: '找不到该会话的日志文件' }
+  }
+  const stamp = String(Date.now())
+  let outcome: ReturnType<typeof moveSessionLog>
+  try {
+    outcome = moveSessionLog({
+      log,
+      targetCwd: target.path,
+      dshHome: runtime.dshHome,
+      sessionId,
+      backupRoot: join(runtime.dshHome, 'storages', 'manage-session', 'move-backup'),
+      stamp,
+    })
+  } catch (err) {
+    return { ok: false, sessionId, error: String(err instanceof Error ? err.message : err) }
+  }
+
+  // 归档判定取「存储文件 ∪ 宿主 registry 内存」：只用于把「移动前是归档态」记进
+  // 履历（面板据此提示），不是拒绝条件。
+  const archiveRead = readArchiveSet(runtime.registry())
+  const archivedAll = new Set<string>([...archiveRead.ids, ...(archiveRead.registryIds ?? [])])
+  const priorArchived = archivedAll.has(sessionId)
+
+  // ④ 履历（首次移动时创建文件）
+  // 原工区：用移动前保存的 cwd 反查（备份里的日志已被改写，不能当依据）
+  const fromWorkspaceId = rows.find(row => row.path === outcome.fromCwd)?.id ?? ''
+  const ledgerPath = appendMoveLedger(runtime.dshHome, {
+    ts: Number(stamp),
+    sessionId,
+    fromPath: outcome.fromPath,
+    toPath: outcome.toPath,
+    fromWorkspaceId,
+    toWorkspaceId: target.id,
+    fromProjectKey: outcome.fromProjectKey,
+    toProjectKey: outcome.toProjectKey,
+    bytes: outcome.bytes,
+    ...(outcome.frames === undefined ? {} : { frames: outcome.frames }),
+    priorArchived,
+  })
+
+  // ⑤ 让面板/宿主下次读取时重新解析（cwd 变了，标题 memo 里那条的来源假设已失效）
+  runtime.titles?.invalidate([sessionId])
+  return {
+    ok: true,
+    sessionId,
+    from: { workspaceId: fromWorkspaceId, path: outcome.fromPath },
+    to: { workspaceId: target.id, title: target.title, path: target.path },
+    ledgerPath,
+    backupDir: outcome.backupDir,
+    bytes: outcome.bytes,
+    ...(outcome.frames === undefined ? {} : { frames: outcome.frames }),
+    priorArchived,
+  }
+}
+
+/**
  * 把会话移动到另一个工区（`session-move-workspace`）。
  *
  * **官方没有跨工区接口**：工区归属真源是日志 header 的 `cwd`，所以这里做的是
@@ -823,61 +921,87 @@ export async function moveSessionToWorkspace(runtime: StewardRuntime, payload: u
   if (liveIds?.has(sessionId) === true) {
     return { ok: false, code: 'session-live', error: '会话当前处于打开状态，请先关闭它再移动' }
   }
-  // 归档判定取「存储文件 ∪ 宿主 registry 内存」：只用于把「移动前是归档态」记进
-  // 履历（面板据此提示），不再作为拒绝条件。
-  const archiveRead = readArchiveSet(runtime.registry())
-  const archivedAll = new Set<string>([...archiveRead.ids, ...(archiveRead.registryIds ?? [])])
-  const priorArchived = archivedAll.has(sessionId)
 
-  // ③ 定位 + 移动
-  const log = locateSessionLog(runtime.dshHome, sessionId)
-  if (log === undefined) {
-    return { ok: false, code: 'log-not-found', error: '找不到该会话的日志文件' }
+  // ③④⑤ 搬一条（与批量方法共用；抽成 moveOne 后行为逐字节不变）
+  const one = await moveOne(runtime, sessionId, target, rows)
+  if (one.ok !== true) {
+    return {
+      ok: false,
+      ...(one.code === undefined ? {} : { code: one.code }),
+      error: one.error ?? '移动失败',
+    }
   }
-  const stamp = String(Date.now())
-  let outcome: ReturnType<typeof moveSessionLog>
+  return {
+    ok: true,
+    sessionId: one.sessionId,
+    from: one.from,
+    to: one.to,
+    ledgerPath: one.ledgerPath,
+    backupDir: one.backupDir,
+    bytes: one.bytes,
+    ...(one.frames === undefined ? {} : { frames: one.frames }),
+    priorArchived: one.priorArchived,
+  }
+}
+
+/**
+ * 批量把会话移动到另一个工区（`session-move-batch`）。
+ *
+ * 与单条方法的差别只有「多条 + 逐条上报」：
+ * - **目标工区只校验一次**，失败整批 `ok:false`，磁盘零改动（一条都不搬）；
+ * - **逐条串行 await**（findings F2：并发时旧 projectKey 目录清理会误删同源另一条
+ *   正在用的目录）；
+ * - 每条移动前**重读 live 快照**（R2：批量期间用户可能刚打开某条，整批读一次的快照
+ *   已过期 → 那条会被搬走而宿主内存里还是旧 cwd，正是 issue #6 的截断场景）；
+ * - live / 日志缺失等单条失败**跳过并记入 `failures`，不整批中止**；
+ * - `ok` 只在目标工区校验通过时为 true——部分失败靠 `failures` 表达，与
+ *   `session-history-purge` 的既有口径一致（部分失败不把整批报成失败）。
+ * @param runtime - 运行时依赖。
+ * @param payload - `{sessionIds: string[], targetWorkspaceId}`。
+ */
+export async function moveSessionsToWorkspace(runtime: StewardRuntime, payload: unknown): Promise<unknown> {
+  const request = (payload ?? {}) as { sessionIds?: unknown; targetWorkspaceId?: unknown }
+  const sessionIds = validSessionIds(request.sessionIds)
+  const targetWorkspaceId = typeof request.targetWorkspaceId === 'string' ? request.targetWorkspaceId.trim() : ''
+  if (sessionIds === undefined) return { ok: false, error: '缺少 sessionIds 数组' }
+  if (targetWorkspaceId === '') return { ok: false, error: '缺少 targetWorkspaceId' }
+
+  // ① 目标工区校验一次：失败整批不动（findings R1：不做跨条回滚，那就更不能半截开工）
+  let rows: ReturnType<typeof readWorkspaceRows>
   try {
-    outcome = moveSessionLog({
-      log,
-      targetCwd: target.path,
-      dshHome: runtime.dshHome,
-      sessionId,
-      backupRoot: join(runtime.dshHome, 'storages', 'manage-session', 'move-backup'),
-      stamp,
-    })
+    rows = readWorkspaceRows(runtime.dshHome)
   } catch (err) {
     return { ok: false, error: String(err instanceof Error ? err.message : err) }
   }
+  const target = rows.find(row => row.id === targetWorkspaceId)
+  if (target === undefined) return { ok: false, error: `目标工区不存在：${targetWorkspaceId}` }
+  if (!existsSync(target.path)) {
+    return { ok: false, error: `目标工区目录不存在：${target.path}` }
+  }
 
-  // ④ 履历（首次移动时创建文件）
-  // 原工区：用移动前保存的 cwd 反查（备份里的日志已被改写，不能当依据）
-  const fromWorkspaceId = rows.find(row => row.path === outcome.fromCwd)?.id ?? ''
-  const ledgerPath = appendMoveLedger(runtime.dshHome, {
-    ts: Number(stamp),
-    sessionId,
-    fromPath: outcome.fromPath,
-    toPath: outcome.toPath,
-    fromWorkspaceId,
-    toWorkspaceId: target.id,
-    fromProjectKey: outcome.fromProjectKey,
-    toProjectKey: outcome.toProjectKey,
-    bytes: outcome.bytes,
-    ...(outcome.frames === undefined ? {} : { frames: outcome.frames }),
-    priorArchived,
-  })
+  const failures: { sessionId: string; code?: string; reason: string }[] = []
+  const items: MoveOneResult[] = []
+  let moved = 0
 
-  // ⑤ 让面板/宿主下次读取时重新解析（cwd 变了，标题 memo 里那条的来源假设已失效）
-  runtime.titles?.invalidate([sessionId])
+  // ② 逐条串行（F2）。每条移动前重读 live 快照（R2）。
+  for (const sessionId of sessionIds) {
+    const liveIds = readLiveSessionIds(runtime)
+    if (liveIds?.has(sessionId) === true) {
+      failures.push({ sessionId, code: 'session-live', reason: '会话当前处于打开状态，已跳过' })
+      continue
+    }
+    const one = await moveOne(runtime, sessionId, target, rows)
+    items.push(one)
+    if (one.ok) moved += 1
+    else failures.push({ sessionId, ...(one.code === undefined ? {} : { code: one.code }), reason: one.error ?? '移动失败' })
+  }
+
   return {
     ok: true,
-    sessionId,
-    from: { workspaceId: fromWorkspaceId, path: outcome.fromPath },
-    to: { workspaceId: target.id, title: target.title, path: target.path },
-    ledgerPath,
-    backupDir: outcome.backupDir,
-    bytes: outcome.bytes,
-    ...(outcome.frames === undefined ? {} : { frames: outcome.frames }),
-    priorArchived,
+    requested: sessionIds.length,
+    moved,
+    failures,
+    items,
   }
 }
 
@@ -1014,6 +1138,9 @@ export async function handleMethod(
   }
   if (method === 'session-move-workspace') {
     return await moveSessionToWorkspace(runtime, payload)
+  }
+  if (method === 'session-move-batch') {
+    return await moveSessionsToWorkspace(runtime, payload)
   }
   if (method === 'session-history-list') {
     return await listHistory(runtime.registry, undefined, storagePathsFor(runtime.dshHome), runtime.dshHome)

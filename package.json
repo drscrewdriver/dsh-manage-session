@@ -1,6 +1,6 @@
 {
   "name": "dsh-manage-session",
-  "version": "2.1.2",
+  "version": "2.1.3-rc.0",
   "publishConfig": {
     "registry": "https://registry.npmjs.org",
     "tag": "latest",
