@@ -23,7 +23,8 @@ import {
 } from '../config.ts'
 import { StewardCardScope, StewardSettingsCard, type CardTranslate } from './card.tsx'
 import { stewardBridgeScope, withBridgeFallback, type BridgeScope } from './bridge-scope.ts'
-import { dictionaries, translate, type LocaleKey } from './locales.ts'
+import { translate, type LocaleKey } from './locales.ts'
+import { registeredDictionaries } from './locale-registry.ts'
 import { StewardFooter, StewardPanel, TAB_HEALTH } from './panel.tsx'
 import { callHostAny, openSessionSafely, type OpenSessionOutcome } from './host-api.ts'
 import {
@@ -202,7 +203,7 @@ export function apply(ctx: Context): void {
 
   const locale = ctx.get('locale') as StewardLocaleService | undefined
   if (locale !== undefined && typeof locale.register === 'function') {
-    ctx.effect(() => locale.register(NS, dictionaries), 'dsh-manage-session: dictionaries')
+    ctx.effect(() => locale.register(NS, registeredDictionaries), 'dsh-manage-session: dictionaries')
   }
 
   // 数据面回退链（台账 A2 定案 + 0.1.7 实测补丁）：首选 configForms 原生句柄

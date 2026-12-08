@@ -20,6 +20,18 @@
   `session-history-purge` 的既有口径一致。单条 `session-move-workspace` 的入参/返回
   形状**未改**。
 
+### Fixed
+
+- **菜单/浮层露出原始键名（`move.menuLabel`、`move.close`）。** 本插件有两份客户端
+  字典（`locales.ts` 管设置卡与面板外壳、`manage-locales.ts` 管管理台与移动动作），
+  共用同一个命名空间；宿主 `locale.register(ns, dicts)` 一个 NS 只认最后一次注册，
+  而此前只注册了 `locales.ts`，于是 `manage-locales.ts` 独有的 `move.*` 键在宿主 `t`
+  里查不到 —— 宿主对缺键**原样返回 key**，界面就直接显示键名。修法两层：
+  1. 新增 `src/client/locale-registry.ts`，按 NS 合并两份字典后再注册（同名键以
+     `locales.ts` 为准，不改动现有界面文案；实测重叠仅 3 个键）。
+  2. `locales.ts` 的 `translate` 补齐回退口径：宿主返回空串或返回 key 本身时落到内置
+     zh（此前「有返回值就采信」，`manage-locales.ts` 早已按此口径判）。
+
 ### Changed
 
 - 移动浮层抽成 `src/client/move-picker.tsx`（`MovePickerOverlay` + `MOVE_PICKER_CSS`），

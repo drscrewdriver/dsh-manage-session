@@ -1027,7 +1027,14 @@ export const dictionaries: Record<string, Record<string, string>> = {
   pt,
 }
 
-/** 字典查找（缺 key 时回退到内置 zh，再回退 key 本身）。 */
+/**
+ * 字典查找（缺 key 时回退到内置 zh，再回退 key 本身）。
+ *
+ * 宿主 `t` 对**未注册的键原样返回 key**（不抛异常、也不返回空串）。所以「有返回值」
+ * 不能当作「翻译成功」：返回空串或返回 key 本身都必须落到内置 zh，否则界面直接
+ * 露出 `move.menuLabel` 这类原始键名（2.1.3-rc.0 实机回归）。`manage-locales.ts`
+ * 的 translate 早就按这个口径判，这里补齐。
+ */
 export function translate(
   t: ((key: LocaleKey, params?: Record<string, unknown>) => string) | undefined,
   key: LocaleKey,
@@ -1035,7 +1042,8 @@ export function translate(
 ): string {
   if (t !== undefined) {
     try {
-      return t(key, params)
+      const hit = t(key, params)
+      if (typeof hit === 'string' && hit !== '' && hit !== key) return hit
     } catch { /* 宿主字典异常时回退 */ }
   }
   return format(zh[key] ?? key, params)
