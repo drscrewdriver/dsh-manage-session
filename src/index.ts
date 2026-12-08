@@ -786,9 +786,12 @@ export function listWorkspaces(runtime: StewardRuntime): unknown {
  *
  * 拒绝条件（任一满足即拒，绝不半截写入）：
  * - 会话 live（打开中/有运行回合）—— 宿主正持有写句柄，搬了会双写；
- * - 会话已归档 —— 归档槽位绑在原工区，搬了会错位；
  * - 目标工区不存在 / 目录不存在；
  * - 源 = 目标（无意义操作）。
+ *
+ * 归档会话**可以移动**（#4）：归档集合是 `global.archivedSessionIds` 的平铺列表，
+ * 按 session id 记账、与工区无关，移动只改日志 header 的 cwd，归档身份不丢；
+ * 移动前的归档态会记进履历（`priorArchived`）。
  * @param runtime - 运行时依赖。
  * @param payload - `{sessionId, targetWorkspaceId}`。
  */
@@ -812,18 +815,19 @@ export async function moveSessionToWorkspace(runtime: StewardRuntime, payload: u
     return { ok: false, error: `目标工区目录不存在：${target.path}` }
   }
 
-  // ② live / 归档拒绝
+  // ② live 拒绝
+  // 归档**不再拒绝**（#4）：归档集合是 `global.archivedSessionIds` 的平铺列表，
+  // 按 session id 记账、与工区无关；移动只改日志 header 的 cwd，归档身份不丢。
+  // 原先注释说「归档槽位绑在原工区，搬了会错位」与存储实际不符。
   const liveIds = readLiveSessionIds(runtime)
   if (liveIds?.has(sessionId) === true) {
     return { ok: false, code: 'session-live', error: '会话当前处于打开状态，请先关闭它再移动' }
   }
-  // 归档判定取「存储文件 ∪ 宿主 registry 内存」：readArchiveSet 文件优先，
-  // 而移动这种一次性动作不能只看单一面 —— 任一面说归档就拒绝。
+  // 归档判定取「存储文件 ∪ 宿主 registry 内存」：只用于把「移动前是归档态」记进
+  // 履历（面板据此提示），不再作为拒绝条件。
   const archiveRead = readArchiveSet(runtime.registry())
   const archivedAll = new Set<string>([...archiveRead.ids, ...(archiveRead.registryIds ?? [])])
-  if (archivedAll.has(sessionId)) {
-    return { ok: false, code: 'session-archived', error: '归档会话不支持移动，请先取消归档' }
-  }
+  const priorArchived = archivedAll.has(sessionId)
 
   // ③ 定位 + 移动
   const log = locateSessionLog(runtime.dshHome, sessionId)
@@ -858,6 +862,8 @@ export async function moveSessionToWorkspace(runtime: StewardRuntime, payload: u
     fromProjectKey: outcome.fromProjectKey,
     toProjectKey: outcome.toProjectKey,
     bytes: outcome.bytes,
+    ...(outcome.frames === undefined ? {} : { frames: outcome.frames }),
+    priorArchived,
   })
 
   // ⑤ 让面板/宿主下次读取时重新解析（cwd 变了，标题 memo 里那条的来源假设已失效）
@@ -870,6 +876,8 @@ export async function moveSessionToWorkspace(runtime: StewardRuntime, payload: u
     ledgerPath,
     backupDir: outcome.backupDir,
     bytes: outcome.bytes,
+    ...(outcome.frames === undefined ? {} : { frames: outcome.frames }),
+    priorArchived,
   }
 }
 

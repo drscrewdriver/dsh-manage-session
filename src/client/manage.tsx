@@ -938,14 +938,12 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
               !capabilitiesOf({ archived: item.archived === true || archivedIds.has(item.sessionId), live: liveIds === undefined ? undefined : liveIds.has(item.sessionId) }).fork,
               translate(t, 'row.archivedHint'),
               () => { handleFork(item) }),
-            // 移动工区：归档/live 会话在 host 侧会被拒，这里先灰掉免得白点。
+            // 移动工区：host 侧只拒 live 会话（#4 起归档会话可移动 —— 归档集合是
+            // global 平铺列表，按 session id 记账，与工区无关），这里用同一条件灰掉。
             iconBtn('moveBtn', translate(t, 'move.action'),
               iconMove(),
-              item.archived === true || archivedIds.has(item.sessionId)
-                || (liveIds !== undefined && liveIds.has(item.sessionId)),
-              item.archived === true || archivedIds.has(item.sessionId)
-                ? translate(t, 'row.archivedHint')
-                : translate(t, 'move.liveHint'),
+              liveIds !== undefined && liveIds.has(item.sessionId),
+              translate(t, 'move.liveHint'),
               () => { openMovePicker(item) }),
             // 删除：两步确认（第一次点变红，第二次真删）。
             iconBtn('delBtn', translate(t, deleteConfirm === item.sessionId ? 'row.deleteConfirm' : 'row.deleteAction'),

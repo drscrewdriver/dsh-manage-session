@@ -480,6 +480,10 @@ export interface MoveLedgerEntry {
   fromProjectKey: string
   toProjectKey: string
   bytes: number
+  /** 压缩日志的帧数（未压缩后端不写）。 */
+  frames?: number
+  /** 移动前是否处于归档态（#4：归档会话也可以移动）。 */
+  priorArchived?: boolean
 }
 
 /** 履历文件路径。 */
