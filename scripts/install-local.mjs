@@ -32,6 +32,11 @@ const PROBES = [
   { file: 'lib/client.js', needle: 'panel.settings', why: '设置按钮文案' },
   { file: 'lib/client.js', needle: 'dms_slider', why: '列数滑块' },
   { file: 'lib/client.js', needle: 'card.saveFailed', why: '写入失败的可见提示（乐观回滚）' },
+  // 2.1.3-rc.0：批量移动 + 「…」菜单子菜单。缺任一条都说明装的是旧产物。
+  { file: 'lib/index.js', needle: 'session-move-batch', why: 'host 批量移动方法' },
+  { file: 'lib/client.js', needle: 'dsh-manage-session.move', why: '菜单移动行（新面臂注册 id）' },
+  { file: 'lib/client.js', needle: 'dmss_moveMaskFixed', why: '浮层抽取（legacy 臂 fixed 遮罩）' },
+  { file: 'lib/client.js', needle: 'move.done.partial', why: '部分失败文案' },
 ]
 
 const args = new Set(process.argv.slice(2))
