@@ -62,9 +62,16 @@ export interface MenuContributionLike {
   resolve: (target: MenuTargetLike) => MenuActionLike[]
 }
 
-/** `contextMenus` 服务面（宿主实测：register 带 label 第二参，返回 dispose）。 */
+/**
+ * `contextMenus` 服务面（宿主实测：register 带 label 第二参，返回 dispose）。
+ *
+ * **这里刻意不镜像 `notify`（issue #5）**：宿主 `contextMenus.notify` 不是
+ * 「重新 resolve 菜单」的刷新钩子，而是上下文菜单模块的 **toast 通知 API**
+ * （`notify(text, success?, action?)`）——无参调用等于弹一条**没有文字的空 toast**
+ * （实测渲染成窗口顶部 32×24 的深色小药丸，停留 3 秒）。宿主侧的刷新语义本就不在
+ * 这个服务上：`resolve()` 每次打开菜单都现调，可见性缓存翻新后下一次 resolve
+ * 自然生效，不需要任何主动通知。不暴露该方法，让误用无从写起。
+ */
 export interface ContextMenusFace {
   register: (contrib: MenuContributionLike, label?: string) => () => void
-  /** 通知宿主重新 resolve（可见性异步翻转后主动刷新菜单用；宿主若无则忽略）。 */
-  notify?: () => void
 }

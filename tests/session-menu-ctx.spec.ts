@@ -4,12 +4,21 @@
  * target 取 id 防御式，以及 installCtxMenuDelete 的注册/反注册装配。
  * 组件渲染/宿主菜单落位属真机目视（checklist C1/C9），不在本套件。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CTX_MENU_DELETE_ID, CTX_MENU_DELETE_ORDER, CTX_MENU_TARGET,
   installCtxMenuDelete, makeDeleteContribution, sessionIdFromTarget,
 } from '../src/client/session-menu-ctx.ts'
 import type { ContextMenusFace, MenuContributionLike } from '../src/client/context-menus-face.ts'
+
+// 可见性探针走 HTTP，单测里换成可控桩（翻转用例要精确控制返回面）。
+const { probeMock } = vi.hoisted(() => ({ probeMock: vi.fn() }))
+vi.mock('../src/client/host-api.ts', () => ({ probeDeleteSwitches: probeMock }))
+
+beforeEach(() => {
+  probeMock.mockReset()
+  probeMock.mockResolvedValue({ directDelete: false, historyFiles: true })
+})
 
 describe('sessionIdFromTarget（防御式取 id）', () => {
   it('字符串 / sessionId / id / node.id / row.id 都认；取不到返回 undefined', () => {
@@ -73,12 +82,65 @@ describe('installCtxMenuDelete（注册装配 + dispose）', () => {
     const off = vi.fn()
     const contextMenus: ContextMenusFace = {
       register: (c) => { captured = c; return off },
-      notify: vi.fn(),
     }
     const dispose = installCtxMenuDelete(contextMenus, { runDelete: async () => {} })
     expect(captured).toBeDefined()
     expect(captured?.order).toBe(CTX_MENU_DELETE_ORDER)
     dispose()
     expect(off).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('可见性翻转不得碰宿主 notify（issue #5）', () => {
+  /** 让探针的 promise 与 refresh 的 then 链跑完。 */
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 5; i += 1) await Promise.resolve()
+  }
+
+  it('缓存翻为可见后 resolve 出删除行，且从不调用 contextMenus.notify', async () => {
+    probeMock.mockResolvedValue({ directDelete: true, historyFiles: true })
+    let captured: MenuContributionLike | undefined
+    // 宿主 notify 是 toast API：真实宿主会弹一条无文字的空 toast，这里用作「是否被误调」的探针。
+    const notifySpy = vi.fn()
+    const contextMenus = {
+      register: (c: MenuContributionLike) => { captured = c; return () => {} },
+      notify: notifySpy,
+    } as unknown as ContextMenusFace
+
+    const dispose = installCtxMenuDelete(contextMenus, { runDelete: async () => {} })
+    await settle()
+
+    expect(notifySpy).not.toHaveBeenCalled()
+    // 缓存确实翻转了（不是「压根没刷新」造成的假绿）
+    expect(captured?.resolve({ sessionId: 'session-1' })).toHaveLength(1)
+    dispose()
+  })
+
+  it('跨一次定时刷新翻回不可见，同样不碰 notify', async () => {
+    vi.useFakeTimers()
+    try {
+      let captured: MenuContributionLike | undefined
+      const notifySpy = vi.fn()
+      const contextMenus = {
+        register: (c: MenuContributionLike) => { captured = c; return () => {} },
+        notify: notifySpy,
+      } as unknown as ContextMenusFace
+
+      probeMock.mockResolvedValue({ directDelete: true, historyFiles: true })
+      const dispose = installCtxMenuDelete(contextMenus, { runDelete: async () => {} })
+      await settle()
+      expect(captured?.resolve({ sessionId: 'session-2' })).toHaveLength(1)
+
+      // 30s 定时刷新：探针改口为不可见，缓存必须跟着翻回来（不是「没刷新」的假绿）
+      probeMock.mockResolvedValue({ directDelete: false, historyFiles: true })
+      await vi.advanceTimersByTimeAsync(30_000)
+      await settle()
+      expect(captured?.resolve({ sessionId: 'session-2' })).toEqual([])
+
+      expect(notifySpy).not.toHaveBeenCalled()
+      dispose()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

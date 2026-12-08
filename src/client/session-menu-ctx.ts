@@ -10,7 +10,9 @@
  *  - 破坏性样式交宿主原生 `danger:true`，本臂不自绘；两步确认在 legacy 自绘臂保留。
  *
  * 可见性闸门 = `deleteEntryVisible({directDelete, historyFiles})`（F3 修，双开关都放行
- * 才出）。探针异步，故本模块维护一份缓存可见性 + 定时刷新，翻转后 `notify()` 让宿主重解析。
+ * 才出）。探针异步，故本模块维护一份缓存可见性 + 定时刷新；翻转只更新缓存，
+ * **不通知宿主**——`resolve()` 每次开菜单都现调，缓存翻新后下一次解析自然生效
+ * （宿主 `contextMenus.notify` 是 toast API，误当刷新钩子会弹空 toast，见 issue #5）。
  */
 import { deleteEntryVisible } from './delete-visibility.ts'
 import { probeDeleteSwitches } from './host-api.ts'
@@ -91,7 +93,7 @@ export interface InstallCtxMenuDeleteDeps {
 }
 
 /**
- * 装配新面臂：注册贡献 + 维护缓存可见性（首刷 + 定时刷 + 翻转 notify）。
+ * 装配新面臂：注册贡献 + 维护缓存可见性（首刷 + 定时刷）。
  * 返回 dispose（反注册 + 清定时器）。任何内部异常吞掉——本臂绝不允许拖垮宿主。
  * @param contextMenus - `ctx.get('contextMenus')` 拿到的服务面（调用方已判存在）。
  * @param deps - 文案 / 删除执行 / 日志。
@@ -108,11 +110,9 @@ export function installCtxMenuDelete(
     void probeDeleteSwitches()
       .then((sw) => {
         if (disposed) return
-        const next = deleteEntryVisible(sw)
-        if (next !== visible) {
-          visible = next
-          try { contextMenus.notify?.() } catch { /* 刷新失败不致命 */ }
-        }
+        // 只更新缓存：下一次 resolve() 现读它。宿主没有「重新 resolve」的刷新钩子，
+        // 而它的 notify 是 toast API —— 在这里调只会弹一条空 toast（issue #5）。
+        visible = deleteEntryVisible(sw)
       })
       .catch((err: unknown) => deps.log?.(`ctx delete probe failed: ${String(err)}`))
   }
