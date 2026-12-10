@@ -19,6 +19,7 @@ import {
   readMoveLedger,
   readWorkspaceRows,
   rewriteHeaderCwd,
+  rollbackMoveLog,
   splitZstdFrames,
 } from '../src/host/workspace/move.ts'
 
@@ -169,6 +170,57 @@ describe('moveSessionLog', () => {
     const moved = join(out.toPath, 'session.v4.jsonl')
     expect(existsSync(moved)).toBe(true)
     expect(JSON.parse(readFileSync(moved, 'utf8').split('\n')[0]!).cwd).toBe('E:\\b')
+  })
+})
+
+describe('rollbackMoveLog（记账失败时把物理日志撤回原位）', () => {
+  it('搬走后回滚：原目录字节等于搬走前，新位置无残留', () => {
+    const dshHome = join(root, 'dsh')
+    const src = 'E:\\test\\rb-src'
+    const dst = 'E:\\test\\rb-dst'
+    const file = seedSession(dshHome, src, { user: 'rollback me' })
+    const before = readFileSync(file)
+    const log = locateSessionLog(dshHome, SESSION)!
+
+    const out = moveSessionLog({
+      log, targetCwd: dst, dshHome, sessionId: SESSION,
+      backupRoot: join(dshHome, 'bk'), stamp: 'RB1',
+    })
+    expect(existsSync(out.toPath)).toBe(true)
+    expect(existsSync(out.fromPath)).toBe(false)
+    // 回滚要用的元数据都在返回值里
+    expect(out.dirName).toBe(SESSION)
+    expect(out.header.cwd).toBe(dst)
+    expect(out.previousHeader.cwd).toBe(src)
+
+    rollbackMoveLog(out)
+
+    // 新位置无残留（连空目录都不留）
+    expect(existsSync(out.toPath)).toBe(false)
+    // 原位置逐字节复原
+    expect(existsSync(out.fromPath)).toBe(true)
+    expect(readFileSync(join(out.fromPath, 'session.v4.jsonl.zstd')).equals(before)).toBe(true)
+    // 日志首帧仍是原 cwd
+    expect(readHeader(join(out.fromPath, 'session.v4.jsonl.zstd')).cwd).toBe(src)
+  })
+
+  it('搬走的是最后一条时旧 projectKey 目录已被删，回滚仍能重建它', () => {
+    const dshHome = join(root, 'dsh')
+    const src = 'E:\\test\\rb-last'
+    const dst = 'E:\\test\\rb-dest'
+    seedSession(dshHome, src)
+    const log = locateSessionLog(dshHome, SESSION)!
+    const out = moveSessionLog({
+      log, targetCwd: dst, dshHome, sessionId: SESSION,
+      backupRoot: join(dshHome, 'bk'), stamp: 'RB2',
+    })
+    // 前置条件：旧 projectKey 目录被「顺手清理」掉了
+    expect(existsSync(out.fromProjectDir)).toBe(false)
+
+    rollbackMoveLog(out)
+
+    expect(existsSync(out.fromProjectDir)).toBe(true)
+    expect(existsSync(join(out.fromPath, 'session.v4.jsonl.zstd'))).toBe(true)
   })
 })
 

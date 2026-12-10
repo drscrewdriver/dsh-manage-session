@@ -37,6 +37,10 @@ const PROBES = [
   { file: 'lib/client.js', needle: 'dsh-manage-session.move', why: '菜单移动行（新面臂注册 id）' },
   { file: 'lib/client.js', needle: 'dmss_moveMaskFixed', why: '浮层抽取（legacy 臂 fixed 遮罩）' },
   { file: 'lib/client.js', needle: 'move.done.partial', why: '部分失败文案' },
+  // 2.1.4：移动后同步宿主工区记账（issue #7）。
+  { file: 'lib/index.js', needle: 'accounting-unrecoverable', why: '记账失败且回滚失败的三档 code' },
+  { file: 'lib/index.js', needle: 'transferAccounting', why: '记账同步入口' },
+  { file: 'lib/client.js', needle: 'move.restartNeeded', why: '兜底路径的重启提示' },
 ]
 
 const args = new Set(process.argv.slice(2))

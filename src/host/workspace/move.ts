@@ -14,7 +14,7 @@
  * 的 `projectKey`（含 251 截断与分隔符折叠）—— 有损，不能自创，否则宿主找不到日志。
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 
 /** 会话日志文件名（v4 起为 zstd 压缩的 jsonl）。 */
@@ -289,16 +289,19 @@ function parseHeaderLine(
  * @returns 改写后的全文与解析出的原 header。
  * @throws 首帧不是 session header / id 缺失 / 结果行数与原文不同。
  */
-export function rewriteHeaderCwd(text: string, targetCwd: string): { text: string; header: LogHeader; fromCwd: string } {
+export function rewriteHeaderCwd(
+  text: string,
+  targetCwd: string,
+): { text: string; header: LogHeader; previousHeader: LogHeader; fromCwd: string } {
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
   const lines = text.split(eol)
   const first = lines[0]
   if (first === undefined || first.trim() === '') throw new Error('会话日志首行为空，拒绝改写')
-  const { next, fromCwd } = parseHeaderLine(first, targetCwd)
+  const { header, next, fromCwd } = parseHeaderLine(first, targetCwd)
   const nextLines = [JSON.stringify(next), ...lines.slice(1)]
   const out = nextLines.join(eol)
   if (nextLines.length !== lines.length) throw new Error('改写后行数变化，拒绝写入')
-  return { text: out, header: next, fromCwd }
+  return { text: out, header: next, previousHeader: header, fromCwd }
 }
 
 /**
@@ -313,17 +316,17 @@ export function rewriteHeaderCwd(text: string, targetCwd: string): { text: strin
 function rewriteFirstLineBytes(
   buf: Buffer,
   targetCwd: string,
-): { buf: Buffer; header: LogHeader; fromCwd: string } {
+): { buf: Buffer; header: LogHeader; previousHeader: LogHeader; fromCwd: string } {
   const lf = buf.indexOf(0x0a)
   const lineEnd = lf === -1 ? buf.length : lf
   const hasCr = lineEnd > 0 && buf[lineEnd - 1] === 0x0d
   const jsonText = buf.subarray(0, hasCr ? lineEnd - 1 : lineEnd).toString('utf8')
   if (jsonText.trim() === '') throw new Error('会话日志首行为空，拒绝改写')
-  const { next, fromCwd } = parseHeaderLine(jsonText, targetCwd)
+  const { header, next, fromCwd } = parseHeaderLine(jsonText, targetCwd)
   const eol = lf === -1 ? '' : hasCr ? '\r\n' : '\n'
   const head = Buffer.from(`${JSON.stringify(next)}${eol}`, 'utf8')
   const tail = lf === -1 ? Buffer.alloc(0) : buf.subarray(lf + 1)
-  return { buf: Buffer.concat([head, tail]), header: next, fromCwd }
+  return { buf: Buffer.concat([head, tail]), header: next, previousHeader: header, fromCwd }
 }
 
 /** 一次移动操作的结果（落盘层面）。 */
@@ -339,6 +342,14 @@ export interface MoveOutcome {
   frames?: number
   /** 备份目录（旧目录整体搬到这里，不硬删）。 */
   backupDir: string
+  /** 会话目录名（搬前搬后同名；回滚按它把备份目录搬回原位）。 */
+  dirName: string
+  /** 移动前所在的 projectKey 目录（回滚要重建它）。 */
+  fromProjectDir: string
+  /** 改写后的 header（cwd 已是目标路径）：记账侧预热与回滚都要用。 */
+  header: LogHeader
+  /** 改写前的 header：记账失败时把宿主索引还原成它。 */
+  previousHeader: LogHeader
 }
 
 /**
@@ -366,6 +377,7 @@ export function moveSessionLog(input: {
   let sourceFrames: Buffer[] | undefined
   let firstDataFrame = -1
   let rewrittenHeader: LogHeader
+  let originalHeader: LogHeader
   let fromCwd: string
   if (log.compressed) {
     sourceFrames = splitZstdFrames(raw)
@@ -374,6 +386,7 @@ export function moveSessionLog(input: {
     const expected = rewriteHeaderCwd(decodeZstdFrames(sourceFrames).toString('utf8'), targetCwd)
     expectedText = expected.text
     rewrittenHeader = expected.header
+    originalHeader = expected.previousHeader
     fromCwd = expected.fromCwd
     // 只重压首帧：其余帧原样拼接 → 字节级可断言「没动过」
     const frameText = zstdDecompressSync(sourceFrames[firstDataFrame]!)
@@ -385,6 +398,7 @@ export function moveSessionLog(input: {
     const expected = rewriteHeaderCwd(raw.toString('utf8'), targetCwd)
     expectedText = expected.text
     rewrittenHeader = expected.header
+    originalHeader = expected.previousHeader
     fromCwd = expected.fromCwd
     payload = Buffer.from(expectedText, 'utf8')
   }
@@ -466,7 +480,27 @@ export function moveSessionLog(input: {
     bytes,
     ...(sourceFrames === undefined ? {} : { frames: sourceFrames.length }),
     backupDir,
+    dirName,
+    fromProjectDir: log.projectDir,
+    header: rewrittenHeader,
+    previousHeader: originalHeader,
   }
+}
+
+/**
+ * 把一次已落盘的移动原样撤回到移动前的位置。
+ *
+ * 顺序：先清掉新位置（那里只是副本的落点），再重建旧的 projectKey 目录（最后一条
+ * 会话搬走后 `moveSessionLog` 会顺手删掉空目录，回滚时它可能已不存在），最后把
+ * 备份里的会话目录整目录 rename 回去 —— 移动是 rename 出去的，撤回也只能是
+ * rename，重写一份字节并不等于原文件。
+ * @param outcome - `moveSessionLog` 的返回值。
+ * @throws 任一步失败都抛出 —— 调用方据此报「不可恢复」，绝不吞掉。
+ */
+export function rollbackMoveLog(outcome: MoveOutcome): void {
+  rmSync(outcome.toPath, { recursive: true, force: true })
+  mkdirSync(dirname(outcome.fromPath), { recursive: true })
+  renameSync(join(outcome.backupDir, outcome.dirName), outcome.fromPath)
 }
 
 /** 一条移动履历。 */
@@ -484,6 +518,10 @@ export interface MoveLedgerEntry {
   frames?: number
   /** 移动前是否处于归档态（#4：归档会话也可以移动）。 */
   priorArchived?: boolean
+  /** 记账同步方式：`host-api` 即时生效，`file-fallback` 需重启 DSH。 */
+  accounting?: string
+  /** 顺带清掉的历史脏记账条数（同一会话被多个工区记着时 > 1）。 */
+  healed?: number
 }
 
 /** 履历文件路径。 */

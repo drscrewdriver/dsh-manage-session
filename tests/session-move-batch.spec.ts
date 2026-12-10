@@ -80,7 +80,11 @@ afterEach(() => {
 })
 
 /** 造运行时。 */
-function runtime(input: { live?: string[]; archived?: string[] } = {}): StewardRuntime {
+function runtime(input: {
+  live?: string[]
+  archived?: string[]
+  registry?: StewardRuntime['registry']
+} = {}): StewardRuntime {
   return {
     config: () => DEFAULT_CONFIG,
     dshHome,
@@ -93,7 +97,7 @@ function runtime(input: { live?: string[]; archived?: string[] } = {}): StewardR
         return undefined
       },
     },
-    registry: () => ({ archivedSessionIds: input.archived ?? [] }),
+    registry: input.registry ?? (() => ({ archivedSessionIds: input.archived ?? [] })),
     projectionStateFor: () => undefined,
     attribute: () => undefined,
     log: () => {},
@@ -107,7 +111,9 @@ interface BatchResult {
   requested?: number
   moved?: number
   failures?: { sessionId: string; code?: string; reason: string }[]
-  items?: { ok: boolean; sessionId: string }[]
+  items?: { ok: boolean; sessionId: string; accounting?: string; healed?: number; pendingRestart?: boolean }[]
+  accounting?: string
+  pendingRestart?: boolean
 }
 
 /** 履历文件行数（不存在 = 0）。 */
@@ -368,5 +374,112 @@ describe('moveSessionsToWorkspace 直接调用（不经路由）', () => {
     })) as BatchResult
     expect(res).toMatchObject({ ok: true, requested: 1, moved: 1, failures: [] })
     expect(res.items).toHaveLength(1)
+  })
+})
+
+describe('session-move-batch 记账同步（issue #7）', () => {
+  /** 假 registry：复刻宿主「记账 ∩ cwd 校验」语义，每个工区 raw 可读。 */
+  function fakeRegistry(initial: Record<string, string[]>): {
+    registry: NonNullable<ReturnType<StewardRuntime['registry']>>
+    raw: (workspaceId: string) => readonly string[]
+  } {
+    const headers = new Map<string, Record<string, unknown>>()
+    const sessionPaths = new Map<string, string>()
+    const paths: Record<string, string> = { 'w-src': SRC, 'w-dst': DST, 'w-gone': join(root, 'nope') }
+    const entities = Object.entries(paths).map(([id, path]) => ({
+      id,
+      path,
+      record: { sessionIds: [...(initial[id] ?? [])] },
+      get sessionIds() {
+        return this.record.sessionIds.filter((entry: string) => sessionPaths.get(entry) === path)
+      },
+      async attachSession(sessionId: string) {
+        const cwd = String(headers.get(sessionId)?.cwd)
+        if (cwd !== path) throw new Error(`cannot attach '${sessionId}': its cwd resolves to '${cwd}'`)
+        if (!this.record.sessionIds.includes(sessionId)) this.record.sessionIds = [sessionId, ...this.record.sessionIds]
+      },
+      async detachSession(sessionId: string) {
+        this.record.sessionIds = this.record.sessionIds.filter(entry => entry !== sessionId)
+      },
+    }))
+    for (const [id, ids] of Object.entries(initial)) {
+      for (const sessionId of ids) {
+        sessionPaths.set(sessionId, paths[id]!)
+        headers.set(sessionId, { type: 'session', id: sessionId, cwd: paths[id] })
+      }
+    }
+    return {
+      registry: {
+        archivedSessionIds: [],
+        list: () => entities,
+        sessionPaths,
+        headers,
+        invalidSessionPaths: new Map(),
+        missingSessionPaths: new Set(),
+      },
+      raw: (workspaceId: string) => entities.find(e => e.id === workspaceId)!.record.sessionIds,
+    }
+  }
+
+  it('批量全部搬成：每条带 accounting=host-api，记账跟着走', async () => {
+    const fake = fakeRegistry({ 'w-src': [S1, S2, S3], 'w-dst': [] })
+    const res = (await handleMethod('session-move-batch', {
+      sessionIds: [S1, S2, S3], targetWorkspaceId: 'w-dst',
+    }, runtime({ registry: () => fake.registry }))) as BatchResult
+
+    expect(res.ok).toBe(true)
+    expect(res.moved).toBe(3)
+    expect(res.items?.every(item => item.accounting === 'host-api')).toBe(true)
+    expect(res.pendingRestart).toBeUndefined()
+    // 宿主内存记账：目标三条、源清空
+    expect(fake.raw('w-dst')).toEqual([S3, S2, S1])
+    expect(fake.raw('w-src')).toEqual([])
+  })
+
+  it('批量混合 live：被跳过的那条记账原地不动，搬成的各记一条', async () => {
+    const fake = fakeRegistry({ 'w-src': [S1, S2, S3], 'w-dst': [] })
+    const res = (await handleMethod('session-move-batch', {
+      sessionIds: [S1, S2, S3], targetWorkspaceId: 'w-dst',
+    }, runtime({ live: [S2], registry: () => fake.registry }))) as BatchResult
+
+    expect(res.ok).toBe(true)
+    expect(res.moved).toBe(2)
+    expect(res.failures).toHaveLength(1)
+    expect(res.failures![0]).toMatchObject({ sessionId: S2, code: 'session-live' })
+    // 口径不变
+    expect(res.moved! + res.failures!.length).toBe(res.requested)
+    // live 那条仍记在源工区，且日志原位
+    expect(fake.raw('w-src')).toEqual([S2])
+    expect(fake.raw('w-dst')).toEqual([S3, S1])
+    expect(existsSync(join(dshHome, 'sessions', projectKey(SRC), S2))).toBe(true)
+    // 履历只记真正搬走的两条
+    expect(ledgerLines()).toBe(2)
+  })
+
+  it('私有面缺席（老宿主）→ 每条 file-fallback，顶层 pendingRestart:true', async () => {
+    // 工区表带 sessionIds，兜底才能算出 healed
+    writeFileSync(join(dshHome, 'storages', 'workspace.json'), JSON.stringify({
+      tables: {
+        workspaces: {
+          'w-src': { path: SRC, title: '源工区', sessionIds: [S1, S2] },
+          'w-dst': { path: DST, title: '目标工区', sessionIds: [] },
+        },
+      },
+    }))
+    const res = (await handleMethod('session-move-batch', {
+      sessionIds: [S1, S2], targetWorkspaceId: 'w-dst',
+    }, runtime())) as BatchResult
+
+    expect(res.ok).toBe(true)
+    expect(res.moved).toBe(2)
+    expect(res.pendingRestart).toBe(true)
+    expect(res.items?.every(item => item.accounting === 'file-fallback')).toBe(true)
+    expect(res.items?.every(item => item.pendingRestart === true)).toBe(true)
+    // 文件里目标头插、源清空
+    const parsed = JSON.parse(readFileSync(join(dshHome, 'storages', 'workspace.json'), 'utf8')) as {
+      tables: { workspaces: Record<string, { sessionIds: string[] }> }
+    }
+    expect(parsed.tables.workspaces['w-dst']!.sessionIds).toEqual([S2, S1])
+    expect(parsed.tables.workspaces['w-src']!.sessionIds).toEqual([])
   })
 })
