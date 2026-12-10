@@ -45,7 +45,9 @@ beforeEach(() => {
     JSON.stringify({ type: 'session/user', seq: 1, text: 'hi' }),
     '',
   ].join('\n')
-  writeFileSync(join(dir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(body, 'utf8')))
+  const payload = zstdCompressSync(Buffer.from(body, 'utf8'))
+  writeFileSync(join(dir, 'session.v4.jsonl.zstd'), payload)
+  beforeBytes = payload
 })
 
 afterEach(() => {
@@ -55,7 +57,11 @@ afterEach(() => {
 })
 
 /** 造运行时。 */
-function runtime(input: { live?: string[]; archived?: string[] } = {}): StewardRuntime {
+function runtime(input: {
+  live?: string[]
+  archived?: string[]
+  registry?: StewardRuntime['registry']
+} = {}): StewardRuntime {
   return {
     config: () => DEFAULT_CONFIG,
     dshHome,
@@ -70,11 +76,76 @@ function runtime(input: { live?: string[]; archived?: string[] } = {}): StewardR
         return undefined
       },
     },
-    registry: () => ({ archivedSessionIds: input.archived ?? [] }),
+    registry: input.registry ?? (() => ({ archivedSessionIds: input.archived ?? [] })),
     projectionStateFor: () => undefined,
     attribute: () => undefined,
     log: () => {},
     titles: new TitleMemo(),
+  }
+}
+
+/** 移动前源日志字节（回滚断言用；beforeEach 里赋值）。 */
+let beforeBytes: Buffer
+
+/** 假工区实体：复刻宿主的「记账 ∩ cwd 校验」语义。 */
+interface FakeEntity {
+  id: string
+  path: string
+  record: { sessionIds: string[] }
+  /** 宿主 getter 语义：按 sessionPaths 做 cwd 校验过滤。 */
+  readonly sessionIds: readonly string[]
+  attachSession(id: string): Promise<void>
+  detachSession(id: string): Promise<void>
+}
+
+/** 假 registry + 观察面。 */
+function fakeRegistry(opts: { failAttach?: boolean; onList?: () => void } = {}): {
+  registry: NonNullable<ReturnType<StewardRuntime['registry']>>
+  raw: (workspaceId: string) => readonly string[]
+  attachCwdSeen: string[]
+} {
+  const headers = new Map<string, Record<string, unknown>>()
+  const sessionPaths = new Map<string, string>([[SESSION, SRC]])
+  headers.set(SESSION, { type: 'session', id: SESSION, cwd: SRC })
+  const attachCwdSeen: string[] = []
+  const make = (id: string, path: string, sessionIds: string[]): FakeEntity => ({
+    id,
+    path,
+    record: { sessionIds },
+    get sessionIds() {
+      return this.record.sessionIds.filter(entry => sessionPaths.get(entry) === path)
+    },
+    async attachSession(sessionId: string) {
+      const cwd = String(headers.get(sessionId)?.cwd)
+      attachCwdSeen.push(cwd)
+      if (opts.failAttach === true) throw new Error('attach boom')
+      // 宿主语义：cwd 校验不过就抛（预热缺失时正是这条）
+      if (cwd !== path) throw new Error(`cannot attach '${sessionId}': its cwd resolves to '${cwd}'`)
+      if (!this.record.sessionIds.includes(sessionId)) this.record.sessionIds = [sessionId, ...this.record.sessionIds]
+    },
+    async detachSession(sessionId: string) {
+      this.record.sessionIds = this.record.sessionIds.filter(entry => entry !== sessionId)
+    },
+  })
+  const entities = [
+    make('w-src', SRC, [SESSION]),
+    make('w-dst', DST, []),
+    make('w-gone', join(root, 'nope'), []),
+  ]
+  return {
+    registry: {
+      archivedSessionIds: [],
+      list: () => {
+        opts.onList?.()
+        return entities
+      },
+      sessionPaths,
+      headers,
+      invalidSessionPaths: new Map(),
+      missingSessionPaths: new Set(),
+    },
+    raw: (workspaceId: string) => entities.find(e => e.id === workspaceId)!.record.sessionIds,
+    attachCwdSeen,
   }
 }
 
@@ -186,6 +257,74 @@ describe('session-move-workspace 成功路径', () => {
     const entry = JSON.parse(readFileSync(moveLedgerPath(dshHome), 'utf8').trim().split('\n')[0]!) as Record<string, unknown>
     expect(entry.priorArchived).toBe(true)
     expect(existsSync(join(dshHome, 'sessions', projectKey(DST), SESSION))).toBe(true)
+  })
+
+  it('成功路径同步宿主记账（issue #7）：目标头插、源清空、返回 accounting=host-api', async () => {
+    const fake = fakeRegistry()
+    const res = (await handleMethod('session-move-workspace', {
+      sessionId: SESSION, targetWorkspaceId: 'w-dst',
+    }, runtime({ registry: () => fake.registry }))) as {
+      ok: boolean; accounting?: string; healed?: number; pendingRestart?: boolean
+      from?: { workspaceId: string }; to?: { workspaceId: string }
+    }
+    expect(res.ok).toBe(true)
+    expect(res.accounting).toBe('host-api')
+    expect(res.healed).toBe(1)
+    expect(res.pendingRestart).toBeUndefined()
+    // from 由记账的原始槽位反查（不是 cwd 字符串比对）
+    expect(res.from?.workspaceId).toBe('w-src')
+    // 宿主内存记账：目标有、源无
+    expect(fake.raw('w-dst')).toContain(SESSION)
+    expect(fake.raw('w-src')).not.toContain(SESSION)
+    // 预热用的是实体 canonical path，attach 那一刻 header.cwd 已是目标路径
+    expect(fake.attachCwdSeen).toEqual([DST])
+    // 履历带上记账诊断面
+    const entry = JSON.parse(readFileSync(moveLedgerPath(dshHome), 'utf8').trim().split('\n')[0]!) as Record<string, unknown>
+    expect(entry.accounting).toBe('host-api')
+    expect(entry.healed).toBe(1)
+    expect(entry.fromWorkspaceId).toBe('w-src')
+  })
+
+  it('记账失败 → 物理日志真回滚，code=accounting-failed，履历不写', async () => {
+    const fake = fakeRegistry({ failAttach: true })
+    const res = (await handleMethod('session-move-workspace', {
+      sessionId: SESSION, targetWorkspaceId: 'w-dst',
+    }, runtime({ registry: () => fake.registry }))) as { ok: boolean; code?: string; error?: string }
+    expect(res.ok).toBe(false)
+    expect(res.code).toBe('accounting-failed')
+    expect(res.error).toContain('已回滚日志')
+    // 日志回到原位，字节与移动前一致
+    const back = join(dshHome, 'sessions', projectKey(SRC), SESSION, 'session.v4.jsonl.zstd')
+    expect(existsSync(back)).toBe(true)
+    expect(readFileSync(back).equals(beforeBytes)).toBe(true)
+    // 目标位置无残留
+    expect(existsSync(join(dshHome, 'sessions', projectKey(DST), SESSION))).toBe(false)
+    // 记账没写成：源工区仍持有
+    expect(fake.raw('w-src')).toContain(SESSION)
+    // 失败不落履历
+    expect(existsSync(moveLedgerPath(dshHome))).toBe(false)
+  })
+
+  it('记账失败且回滚也失败 → code=accounting-unrecoverable，错误含两边原因', async () => {
+    // 记账开始时（list 那一刻）在旧位置放一个非空目录，模拟「有别的进程抢先占了原位」：
+    // rollbackMoveLog 的 rename 目标非空 → 必然失败。
+    const fake = fakeRegistry({
+      failAttach: true,
+      onList: () => {
+        const squatter = join(dshHome, 'sessions', projectKey(SRC), SESSION)
+        mkdirSync(squatter, { recursive: true })
+        writeFileSync(join(squatter, 'squatter.txt'), 'occupied')
+      },
+    })
+    const res = (await handleMethod('session-move-workspace', {
+      sessionId: SESSION, targetWorkspaceId: 'w-dst',
+    }, runtime({ registry: () => fake.registry }))) as { ok: boolean; code?: string; error?: string }
+    expect(res.ok).toBe(false)
+    expect(res.code).toBe('accounting-unrecoverable')
+    expect(res.error).toContain('记账失败')
+    expect(res.error).toContain('日志回滚也失败')
+    // 不可恢复时不谎报成功，也不写履历
+    expect(existsSync(moveLedgerPath(dshHome))).toBe(false)
   })
 
   it('移回原工区是第二次移动，履历累计两条', async () => {

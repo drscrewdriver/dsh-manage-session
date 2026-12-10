@@ -76,8 +76,11 @@ import {
   readLogText,
   readMoveLedger,
   readWorkspaceRows,
+  rollbackMoveLog,
   type LocatedLog,
+  type MoveOutcome,
 } from './host/workspace/move.ts'
+import { transferAccounting, type AccountingRegistryFace, type AccountingResult } from './host/workspace/accounting.ts'
 
 export { DEFAULT_CONFIG, STEWARD_API_PREFIX, STEWARD_SETTINGS_NAMESPACE } from './config.ts'
 export type { StewardConfig } from './config.ts'
@@ -281,7 +284,14 @@ export interface StewardRuntime {
    * 不抛错也不 500。
    */
   ctx?: CatalogCtxFace
-  registry: () => StewardRegistryFace | undefined
+  /**
+   * 宿主 `workspaceRegistry` 面。
+   *
+   * 除归档集合外还要读**工区记账**（`list`/索引/attach/detach）——移动会话后必须
+   * 让宿主内存与 `workspace.json` 一起更新，否则目标工区按 cwd 校验把它过滤掉
+   * （issue #7）。记账面全部可选：缺席即降级为改文件 + 重启生效。
+   */
+  registry: () => (StewardRegistryFace & AccountingRegistryFace) | undefined
   projectionStateFor: (sessionId: string) => Record<string, unknown> | undefined
   attribute: (projection: string) => { projection?: string; package?: string; field?: string } | undefined
   log: (message: string) => void
@@ -796,6 +806,34 @@ export interface MoveOneResult {
   bytes?: number
   frames?: number
   priorArchived?: boolean
+  /** 记账同步方式：`host-api` = 已即时生效；`file-fallback` = 需重启 DSH。 */
+  accounting?: AccountingResult['mode']
+  /** 顺带清掉的历史脏记账条数（同一会话被多个工区记着时 > 1）。 */
+  healed?: number
+  /** true = 记账只落到了文件，宿主内存仍是旧快照。 */
+  pendingRestart?: boolean
+}
+
+/**
+ * 取目标工区的 **canonical 路径**（宿主实体上的 `path`）。
+ *
+ * 宿主 `attachSession` 校验的是 `realpath(header.cwd) === record.path` 严格相等；
+ * `workspace.json` 里的原文可能带 junction、8.3 短名或大小写差异，直接用会让预热
+ * 与校验对不上。实体缺席（registry 未挂载/老宿主）时退回工区表原文。
+ * @param runtime - 运行时依赖。
+ * @param target - 目标工区行（来自 `readWorkspaceRows`）。
+ * @returns 目标路径。
+ */
+function entityPathFor(
+  runtime: StewardRuntime,
+  target: ReturnType<typeof readWorkspaceRows>[number],
+): string {
+  try {
+    const entities = runtime.registry()?.list?.()
+    const entity = entities?.find(item => item.id === target.id)
+    if (entity !== undefined && typeof entity.path === 'string' && entity.path !== '') return entity.path
+  } catch { /* registry 未挂载/抛错 → 退回工区表原文 */ }
+  return target.path
 }
 
 /**
@@ -838,6 +876,43 @@ async function moveOne(
     return { ok: false, sessionId, error: String(err instanceof Error ? err.message : err) }
   }
 
+  // ③′ 记账同步（issue #7 的核心）：只搬日志不够 —— 宿主成员判定是「记账 ∩ cwd
+  // 校验」，不把 `sessionIds` 一起挪过去，目标工区会把它过滤掉（看起来「消失」），
+  // 源工区还留着旧记账，且下次启动按「双记账」fail loud。
+  //
+  // 目标路径用**实体的 canonical path**：宿主 attach 做的是 `realpath(header.cwd)
+  // === record.path` 严格比较，用 workspace.json 原文会因 junction/短名/大小写对不上。
+  const acct = await transferAccounting({
+    registry: runtime.registry(),
+    dshHome: runtime.dshHome,
+    sessionId,
+    target: { id: target.id, path: entityPathFor(runtime, target) },
+    header: outcome.header as Record<string, unknown>,
+    previousHeader: outcome.previousHeader as Record<string, unknown>,
+    log: runtime.log,
+  })
+  if (!acct.ok) {
+    // 记账失败不留半截数据：物理日志先搬回去，再按「回滚是否成功」分档上报。
+    try {
+      rollbackMoveLog(outcome)
+    } catch (rollbackError) {
+      return {
+        ok: false,
+        sessionId,
+        code: 'accounting-unrecoverable',
+        error: `记账失败（${acct.error ?? '未知原因'}）；日志回滚也失败（${String(
+          rollbackError instanceof Error ? rollbackError.message : rollbackError,
+        )}），请重启 DSH 后核对工区与会话位置`,
+      }
+    }
+    return {
+      ok: false,
+      sessionId,
+      code: 'accounting-failed',
+      error: `${acct.error ?? '工作区记账失败'}；已回滚日志，会话仍在原工区`,
+    }
+  }
+
   // 归档判定取「存储文件 ∪ 宿主 registry 内存」：只用于把「移动前是归档态」记进
   // 履历（面板据此提示），不是拒绝条件。
   const archiveRead = readArchiveSet(runtime.registry())
@@ -845,8 +920,11 @@ async function moveOne(
   const priorArchived = archivedAll.has(sessionId)
 
   // ④ 履历（首次移动时创建文件）
-  // 原工区：用移动前保存的 cwd 反查（备份里的日志已被改写，不能当依据）
-  const fromWorkspaceId = rows.find(row => row.path === outcome.fromCwd)?.id ?? ''
+  // 原工区：记账侧在预热前读到的原始槽位最权威（cwd 反查依赖 canonical 字符串
+  // 严格相等，跨盘符/junction 时可能对不上）；缺席再退回 cwd 反查。
+  const fromWorkspaceId = acct.from?.workspaceId
+    ?? rows.find(row => row.path === outcome.fromCwd)?.id
+    ?? ''
   const ledgerPath = appendMoveLedger(runtime.dshHome, {
     ts: Number(stamp),
     sessionId,
@@ -859,6 +937,8 @@ async function moveOne(
     bytes: outcome.bytes,
     ...(outcome.frames === undefined ? {} : { frames: outcome.frames }),
     priorArchived,
+    accounting: acct.mode,
+    healed: acct.healed,
   })
 
   // ⑤ 让面板/宿主下次读取时重新解析（cwd 变了，标题 memo 里那条的来源假设已失效）
@@ -873,6 +953,9 @@ async function moveOne(
     bytes: outcome.bytes,
     ...(outcome.frames === undefined ? {} : { frames: outcome.frames }),
     priorArchived,
+    accounting: acct.mode,
+    healed: acct.healed,
+    ...(acct.pendingRestart === true ? { pendingRestart: true } : {}),
   }
 }
 
@@ -941,6 +1024,9 @@ export async function moveSessionToWorkspace(runtime: StewardRuntime, payload: u
     bytes: one.bytes,
     ...(one.frames === undefined ? {} : { frames: one.frames }),
     priorArchived: one.priorArchived,
+    ...(one.accounting === undefined ? {} : { accounting: one.accounting }),
+    ...(one.healed === undefined ? {} : { healed: one.healed }),
+    ...(one.pendingRestart === true ? { pendingRestart: true } : {}),
   }
 }
 
@@ -1002,6 +1088,8 @@ export async function moveSessionsToWorkspace(runtime: StewardRuntime, payload: 
     moved,
     failures,
     items,
+    // 兜底路径（私有面缺席）只改文件：批量里任一条需要重启，顶层就要提示。
+    ...(items.some(item => item.pendingRestart === true) ? { pendingRestart: true } : {}),
   }
 }
 
