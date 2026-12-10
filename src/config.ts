@@ -56,4 +56,4 @@ export const STEWARD_API_PREFIX = '/manage-session/api'
  * import 摊平成 `typeof import`，产物类型里带出一串无用形状；而且版本位是
  * 发版时人手确认的字段，单测里比对一次比隐式内联更能拦住漂移。
  */
-export const STEWARD_PLUGIN_VERSION = '2.1.3'
+export const STEWARD_PLUGIN_VERSION = '2.1.4'

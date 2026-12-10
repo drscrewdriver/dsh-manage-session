@@ -1,5 +1,49 @@
 # Changelog / 变更日志
 
+## 2.1.4 (2026-12-10)
+
+**修复 issue #7：移动会话后目标工区不显示。根因是「只搬了日志，没搬记账」。**
+
+### Fixed
+
+- **移动会话后目标工区看不到它（#7）。** 宿主的工区成员判定不是「header 里写了
+  cwd 就算数」，而是「`workspaceRecord.sessionIds` 里、且**能通过 cwd 校验**的项」
+  —— `get sessionIds() { return record.sessionIds.filter(id =>
+  host.candidateMatches(id, record.path)) }`，校验读的是内存索引里的 canonical
+  路径。此前移动只改写日志首帧 cwd + 搬目录，记账槽位仍留在原工区，于是：
+  目标工区按 cwd 校验把它过滤掉（侧栏里看起来「消失/未分组」），源工区还留着旧
+  记账，且下次启动按「同一会话被两个工区记账」fail loud。
+- **修法是搬完日志后同步宿主记账**：新增 `src/host/workspace/accounting.ts` 的
+  `transferAccounting()`，先**预热**宿主内存索引（`sessionPaths`/`headers` 刷成
+  目标实体的 canonical path，`attachSession` 的校验读的就是它们），再调官方
+  `attachSession`/`detachSession` 走宿主自己的写链（`mutate` → `table.update`），
+  内存与 `workspace.json` 一起更新 —— **不重启 DSH 侧栏就归位**。手改
+  `workspace.json` 不行：宿主内存快照会在下一次 `mutate` 把它盖回去，且不即时。
+- **失败不留半截数据**：记账失败先把物理日志原样回滚（`rollbackMoveLog`，rename
+  回去，字节等于移动前），返回 `code:'accounting-failed'`；回滚也失败返回
+  `code:'accounting-unrecoverable'` 并在错误文本里同时给出两边原因。任何情况下
+  都不报假成功、不写履历。
+- **历史脏数据顺手修**：同一会话被多个工区记账时全部 `detach`，返回 `healed` 计数。
+- **老宿主 / 私有面改名**：`sessionPaths`/`headers`/`attachSession` 任一缺席即降级为
+  直接编辑 `workspace.json`（全表删 id + 目标头插 + 写后自检），返回
+  `accounting:'file-fallback'` 与 `pendingRestart:true`，管理台 toast 追加一句
+  「重启 DSH 后侧栏才归位」。
+
+### Known gaps
+
+- 移动时仍**拒绝 live 会话**（`code:'session-live'`）：live 时宿主
+  `readSessionHeader` 用 live.header 覆盖缓存，预热无效，放开只会造出双写。等
+  宿主提供「带释放的移动」再处理。
+- `scripts/session-move-repair.mjs`（给升级前已手改过数据的用户做存量修复）不在
+  本次范围内，另开 PR。
+
+### 手改过 `workspace.json` 的用户
+
+按 issue 里的「规避」手动补过记账的话：升级到 2.1.4 后**新的移动**都走正常链路，
+不需要再做任何事；已经补过的旧数据保持原样即可（那是正确状态，不会被回滚）。
+若之前只改了一半（日志在 B、记账还在 A），再对那条会话做一次移动就会自愈，
+同时返回里的 `healed` 会告诉你顺手清掉了几条脏记账。
+
 ## 2.1.3 (2026-12-09)
 
 **新增「移动到工作区」的两条入口：管理台批量移动 + 侧栏「…」菜单子菜单。**

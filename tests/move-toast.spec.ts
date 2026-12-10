@@ -110,3 +110,31 @@ describe('composeMoveToast 空失败原因', () => {
     expect(out.text).toContain('reason=?')
   })
 })
+
+describe('composeMoveToast 兜底记账需重启（issue #7）', () => {
+  it('pendingRestart=true → 末尾追加 move.restartNeeded，成败色不变', () => {
+    const out = composeMoveToast({
+      requested: 1, moved: 1, failures: [], targetTitle: '目标工区', pendingRestart: true, t,
+    })
+    expect(out.ok).toBe(true)
+    expect(out.text).toBe('[move.done title=目标工区,n=1] [move.restartNeeded]')
+  })
+
+  it('缺省 / false → 不追加（宿主写链路径不该出现重启提示）', () => {
+    const omitted = composeMoveToast({ requested: 1, moved: 1, failures: [], targetTitle: 'x', t })
+    expect(omitted.text).not.toContain('move.restartNeeded')
+    const explicitFalse = composeMoveToast({
+      requested: 1, moved: 1, failures: [], targetTitle: 'x', pendingRestart: false, t,
+    })
+    expect(explicitFalse.text).not.toContain('move.restartNeeded')
+  })
+
+  it('部分失败 + pendingRestart → 两段都追加，ok 仍按 moved>0', () => {
+    const out = composeMoveToast({
+      requested: 2, moved: 1, failures: [f('s-2', undefined, '其它错误')], targetTitle: 'x', pendingRestart: true, t,
+    })
+    expect(out.ok).toBe(true)
+    expect(out.text).toContain('move.restartNeeded')
+    expect(out.text).toContain('move.done.partial')
+  })
+})
