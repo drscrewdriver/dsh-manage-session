@@ -30,6 +30,8 @@ export const supportedHosts = Object.freeze([
   // SESSION_FORMAT_VERSION=4）；rc.3→rc.4 的 packages/client 纯版本号 bump，
   // rc.5 只动 ui-settings-web-search 搜索页文案与 AUTO 项。
   '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5',
+  // 0.3 线（2026-12-13 用户裁定：接受 0.3.0-rc.1，engines 上限抬到 <0.4.0-0）
+  '0.3.0-rc.1',
 ])
 
 /** 开发/类型检查所钉的宿主版本（devDependencies 只钉它）。 */
@@ -61,11 +63,11 @@ export function peerRange() {
 
 /**
  * engines.dsh 用的**有界区间**：下限＝枚举起点（不硬编码，防「下限写贵了静默
- * 丢老线」），上限 `<0.3.0-0`（`-0` 关键：裸 `<0.3.0` 在 includePrerelease 下
- * 仍放行 0.3.0-rc.*）。宿主侧判定带 includePrerelease，区间口径安全。
+ * 丢老线」），上限 `<0.4.0-0`（`-0` 关键：裸 `<0.4.0` 在 includePrerelease 下
+ * 仍放行 0.4.0-rc.*）。宿主侧判定带 includePrerelease，区间口径安全。
  */
 export function enginesRange() {
-  return `>=${supportedHosts[0]} <0.3.0-0`
+  return `>=${supportedHosts[0]} <0.4.0-0`
 }
 
 /** 已实测宿主细胞：仅供 README 展示 / 矩阵脚本，不再下发给 peer。 */

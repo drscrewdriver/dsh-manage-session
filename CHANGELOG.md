@@ -1,5 +1,14 @@
 # Changelog / 变更日志
 
+## 2.1.6 (2026-12-14)
+
+**重打 2.1.6：2.1.5 的 tag CI 因 lockfile 未随 peer 声明重生而红，本版只修发布面。**
+
+- scripts/hosts.mjs：supportedHosts 追加 0.3.0-rc.1，enginesRange() 上限抬到 <0.4.0-0（此前手改 package.json 被 sync-hosts 回退，声明实际仍是 <0.3.0-0，0.3.0-rc.1 会被宿主拒载）。
+- pnpm-lock.yaml 随新 peer specifier 重生成：CI 的 pnpm install --frozen-lockfile 不再报 ERR_PNPM_OUTDATED_LOCKFILE。
+- README 的 host-compat 管理块由 sync-hosts 重新下发（支持清单新增 0.3.0-rc.1）。
+- 验证：node scripts/sync-hosts.mjs 退 0；pnpm install --frozen-lockfile --lockfile-only 退 0；version-guard --check 退 0。
+
 ## 2.1.5 (2026-12-13)
 
 **修 0.3.0-rc.1 上标题档读不到标题：投影缓存 API 换血后仍调旧快照。**
