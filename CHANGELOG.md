@@ -1,5 +1,15 @@
 # Changelog / 变更日志
 
+## 2.1.5 (2026-12-13)
+
+**修 0.3.0-rc.1 上标题档读不到标题：投影缓存 API 换血后仍调旧快照。**
+
+- catalog/title-source.ts：cachedSnapshot(header) → getProjectionsFromCache(header, [title], { acceptLowerFormatVersion: true })，类型面 ProjectionCacheFace 同步。
+- src/index.ts 两处 projections.checkpoint(session) → getProjections(session)；归一逻辑抽到 src/host/health/projection-state.ts。
+- gates.ts 的 projectionState 改从 { values, meta, asOfSeq, error } 取值，投影停摆改为逐行给 { stopped, seq } 而不是抛错。
+- 声明面：engines.dsh 与 10 行枚举 peer 抬到 <0.4.0-0。
+- 验证：revert-to-red（改回 checkpoint）→ tests/projection-state.spec.ts 2 例变红，还原后 5 passed；vitest 41 files / 388 tests passed。
+
 ## 2.1.4 (2026-12-10)
 
 **修复 issue #7：移动会话后目标工区不显示。根因是「只搬了日志，没搬记账」。**
