@@ -1,5 +1,14 @@
 # Changelog / 变更日志
 
+## 2.1.7 (2026-12-14)
+
+**重打 2.1.7：2.1.6 的 tag CI 止于 STEWARD_PLUGIN_VERSION 字面量未随版本号前进。**
+
+- src/config.ts：STEWARD_PLUGIN_VERSION 2.1.4 → 2.1.7（此前 2.1.5/2.1.6 两次 bump 都没动它）。
+- 该常量被 src/index.ts 用作插件注册版本，也被 tests/session-deletion-provider.spec.ts 与 package.json 对比；不动它等于对外宣称的版本与包版本不一致。
+- star-version.mjs 只重写 STAR_VERSION 字面量，不覆盖这个常量 —— 所以 version-guard 一直是绿的，CI 却在门禁里红。
+- 验证：npm test 退 0；version-guard --check 退 0。
+
 ## 2.1.6 (2026-12-14)
 
 **重打 2.1.6：2.1.5 的 tag CI 因 lockfile 未随 peer 声明重生而红，本版只修发布面。**
