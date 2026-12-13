@@ -16,7 +16,7 @@
 
 > 社区维护的 DeepSeek Harness（DSH）插件，非 DeepSeek AI 官方产品。
 
-本文描述 **2.1.4**。已发布变更见 [更新日志](CHANGELOG.md)。
+本文描述 **2.1.8**。已发布变更见 [更新日志](CHANGELOG.md)。
 
 <!-- hosts-sync:begin -->
 <!-- 由 scripts/sync-hosts.mjs 生成，勿手改；单源在 scripts/hosts.mjs -->

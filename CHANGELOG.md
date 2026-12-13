@@ -1,5 +1,13 @@
 # Changelog / 变更日志
 
+## 2.1.8 (2026-12-14)
+
+**重打 2.1.8：2.1.7 的 tag CI 止于 prepack 的 readme:check —— 十语 README 的版本行停在 2.1.4。**
+
+- 十语 README 的「本文描述 **x.y.z**」行由 2.1.4 更新到 2.1.8；scripts/check-readme.mjs 断言每语都写着当前版本。
+- 2.1.5 / 2.1.6 / 2.1.7 三次 bump 都只动了 package.json 与 dsh.plugin.json，README 的版本行从未跟上，readme:check 因此一直在 prepack 里红。
+- 验证：npm run readme:check 退 0（10 个语言版本同构、版本一致）；npm test 退 0。
+
 ## 2.1.7 (2026-12-14)
 
 **重打 2.1.7：2.1.6 的 tag CI 止于 STEWARD_PLUGIN_VERSION 字面量未随版本号前进。**
