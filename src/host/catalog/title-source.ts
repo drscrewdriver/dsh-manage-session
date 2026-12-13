@@ -7,7 +7,7 @@
  * | 档 | 来源 | 成本 | 覆盖（本机） |
  * |---|---|---|---|
  * | live | `sessions.get(id)` + `sessionProjections.snapshot(session,['title'])` | 0 I/O | 全部活跃会话 |
- * | cache | `sessionProjectionCache.cachedSnapshot(header,['title'])` | 0 I/O | 243/252 |
+ * | cache | `sessionProjections.getProjectionsFromCache(header,['title'],{acceptLowerFormatVersion:true})` | 0 I/O | 243/252 |
  * | file | `storages/session_projcache/sessions/<id>.json`（服务缺席/未装载时） | 1 次读 | 同 cache |
  * | pending | 都没命中 → 交给分帧流（`frame-title.ts`） | 首窗读 | 其余 |
  *
@@ -32,7 +32,7 @@ export const CATALOG_TITLE_MEMO_TTL_MS = 5 * 60 * 1000
 /** memo 条数上限（超过即整体失效：单进程的会话数远小于此值）。 */
 const CATALOG_TITLE_MEMO_MAX_ENTRIES = 20_000
 
-/** 一条待解析的会话（header 原样透传给 `cachedSnapshot`，identity 校验靠它）。 */
+/** 一条待解析的会话（header 原样透传给 `getProjectionsFromCache`，identity 校验靠它）。 */
 export interface CatalogTitleRecord {
   id: string
   /** 宿主 `sessionQuery.listSessions()` 给出的**权威 header**（不得自造）。 */
@@ -52,14 +52,20 @@ export interface CatalogCtxFace {
   get(name: string): unknown
 }
 
-/** `sessionProjections` 服务面（结构化镜像）。 */
+/**
+ * `sessionProjections` 服务面（结构化镜像）。
+ *
+ * 0.3.0-rc.1 起冷会话的零 I/O 读从 `sessionProjectionCache.cachedSnapshot`（方法已删）
+ * 挪到本服务的 `getProjectionsFromCache(header, keys, options)`；`snapshot` 仍是 live 面
+ * （rc.1 保留为 `getProjections` 的兼容别名）。
+ */
 interface ProjectionsFace {
-  snapshot(session: unknown, keys?: readonly string[]): { values?: Record<string, unknown> } | undefined
-}
-
-/** `sessionProjectionCache` 服务面（结构化镜像）。 */
-interface ProjectionCacheFace {
-  cachedSnapshot?(header: unknown, keys?: readonly string[]): { values?: Record<string, unknown> } | undefined
+  snapshot?(session: unknown, keys?: readonly string[]): { values?: Record<string, unknown> } | undefined
+  getProjectionsFromCache?(
+    header: unknown,
+    keys?: readonly string[],
+    options?: { readonly acceptLowerFormatVersion?: boolean },
+  ): { values?: Record<string, unknown> } | undefined
 }
 
 /** `sessions` 服务面（结构化镜像）。 */
@@ -90,7 +96,7 @@ function liveTitle(
   sessions: SessionsFace | undefined,
   projections: ProjectionsFace | undefined,
 ): string | undefined {
-  if (sessions === undefined || projections === undefined) return undefined
+  if (sessions === undefined || projections?.snapshot === undefined) return undefined
   try {
     const session = sessions.get(record.id)
     if (session === undefined || session === null) return undefined
@@ -100,11 +106,18 @@ function liveTitle(
   }
 }
 
-/** Tier 1：冷会话的持久化 checkpoint（零 I/O；identity 不匹配时宿主返回 undefined）。 */
-function cachedTitle(record: CatalogTitleRecord, cache: ProjectionCacheFace | undefined): string | undefined {
-  if (cache?.cachedSnapshot === undefined) return undefined
+/**
+ * Tier 1：冷会话的持久化 checkpoint（零 I/O；identity 不匹配时宿主返回 undefined）。
+ *
+ * rc.1 的 `getProjectionsFromCache` 默认要求记录的 formatVersion 与 header 相等；
+ * `acceptLowerFormatVersion: true` 才接受更低格式代写下的记录（更高代永不提供），
+ * 与宿主 Session list / `list_session` 同口径 —— 因此**只点名 title 这个跨格式不变的 key**。
+ */
+function cachedTitle(record: CatalogTitleRecord, projections: ProjectionsFace | undefined): string | undefined {
+  const read = projections?.getProjectionsFromCache
+  if (read === undefined) return undefined
   try {
-    return titleOf(cache.cachedSnapshot(record.header, ['title']))
+    return titleOf(read.call(projections, record.header, ['title'], { acceptLowerFormatVersion: true }))
   } catch {
     return undefined
   }
@@ -156,14 +169,13 @@ export function resolveTitlesFromProjections(
   if (records.length === 0) return { titles, pending }
   const sessions = optionalService<SessionsFace>(ctx, 'sessions')
   const projections = optionalService<ProjectionsFace>(ctx, 'sessionProjections')
-  const cache = optionalService<ProjectionCacheFace>(ctx, 'sessionProjectionCache')
   for (const record of records) {
     const live = liveTitle(record, sessions, projections)
     if (live !== undefined) {
       titles.set(record.id, { title: live, source: 'live' })
       continue
     }
-    const cached = cachedTitle(record, cache) ?? titleFromProjectionCacheFile(record.id, dshHome)
+    const cached = cachedTitle(record, projections) ?? titleFromProjectionCacheFile(record.id, dshHome)
     if (cached !== undefined) {
       titles.set(record.id, { title: cached, source: 'cache' })
       continue

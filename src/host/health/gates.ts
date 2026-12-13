@@ -82,7 +82,10 @@ export interface GateContext {
    * 不提供时 `generation` 门记 `skipped`（无从判定），不猜、也不当作正常。
    */
   generations?: SessionGenerations
-  /** 热态：宿主 `sessionProjections.checkpoint(session)` 的逐行状态。 */
+  /**
+   * 热态：宿主 `sessionProjections.getProjections(session)` 归一出的逐行状态
+   * （`{ val }` / 停摆行 `{ stopped: true, seq }`；rc.1 删掉了旧名 `checkpoint`）。
+   */
   projectionState?: Record<string, unknown>
   /** 归属查询函数（投影 key → 包名）。 */
   attribute?: (projection: string) => GateAttribution | undefined
@@ -334,7 +337,19 @@ export function gateLosslessJson(
     return { id: 'lossless-json', level: 'skipped', evidence: '热态投影状态为空，本门无从判定' }
   }
   for (const key of keys) {
-    const row = projectionState[key] as { val?: unknown } | undefined
+    const row = projectionState[key] as { val?: unknown; seq?: number; stopped?: boolean } | undefined
+    // rc.1 的投影停摆不再抛错：快照只把该 key 停在它接受的前缀上（`meta[key].error`）。
+    // 这种行必须单独判——否则它看起来只是「一个正常但对不上的值」。
+    if (row !== undefined && typeof row === 'object' && row.stopped === true) {
+      const owned = attribute?.(key)
+      return {
+        id: 'lossless-json',
+        level: 'warn',
+        evidence: `投影 ${key} 的 transition 已停摆（状态停在 seq ${row.seq ?? '?'}，其后事件不再折叠）`,
+        attribution: { projection: key, package: owned?.package ?? 'unknown' },
+        detail: { projection: key, stopped: true, seq: row.seq, rows: keys.length },
+      }
+    }
     const value = row !== undefined && typeof row === 'object' && 'val' in row ? row.val : row
     const violation: LosslessViolation | undefined = firstLosslessViolation(value)
     if (violation === undefined) continue

@@ -63,6 +63,7 @@ import {
 import { buildProjectionOwnerIndex, createAttributor, defaultProfileNodeModules } from './host/health/attribution.ts'
 import { HealthCache } from './host/health/cache.ts'
 import { buildSessionReport, type SessionHealthReport } from './host/health/gates.ts'
+import { projectionStateForSession, type ProjectionStateCtx } from './host/health/projection-state.ts'
 import { decodeSessionLogFile } from './host/health/decode.ts'
 import { assessRepair, prescribe, quarantineProjectionCache } from './host/health/repair.ts'
 import { countCorpus, findSession, findSessionLog, scanSessions } from './host/health/scan.ts'
@@ -1700,22 +1701,10 @@ export function apply(ctx: Context, config: Partial<StewardConfig> = {}): void {
     return createAttributor(ownerIndex)(projection)
   }
 
-  // 热态投影状态：宿主暴露 sessionProjections.checkpoint(session) 时取得逐行状态（真实判据来源）。
-  const projectionStateFor = (sessionId: string): Record<string, unknown> | undefined => {
-    try {
-      const sessions = ctx.get('sessions') as { get?: (id: string) => unknown } | undefined
-      const projections = ctx.get('sessionProjections') as
-        | { checkpoint?: (session: unknown) => Record<string, unknown> }
-        | undefined
-      if (sessions?.get === undefined || projections?.checkpoint === undefined) return undefined
-      const session = sessions.get(sessionId)
-      if (session === undefined || session === null) return undefined
-      return projections.checkpoint(session)
-    } catch (err) {
-      log(`projection checkpoint unavailable for ${sessionId}: ${String(err instanceof Error ? err.message : err)}`)
-      return undefined
-    }
-  }
+  // 热态投影状态：0.3.0-rc.1 的 `getProjections(session)` → 逐行状态（旧名 `checkpoint` 已删）。
+  // 归一逻辑与判据在 host/health/projection-state.ts（单测钉住），这里只做装配。
+  const projectionStateFor = (sessionId: string): Record<string, unknown> | undefined =>
+    projectionStateForSession(ctx as unknown as ProjectionStateCtx, sessionId, log)
 
   const registry = (): StewardRegistryFace | undefined =>
     ctx.get('workspaceRegistry') as StewardRegistryFace | undefined

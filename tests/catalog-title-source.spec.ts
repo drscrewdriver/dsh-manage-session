@@ -36,8 +36,10 @@ describe('resolveTitlesFromProjections：三级优先级', () => {
   it('活跃会话取实时投影（live 压过 cache）', () => {
     const ctx = fakeCtx({
       sessions: { get: () => ({ id: 'session-a' }) },
-      sessionProjections: { snapshot: () => ({ values: { title: 'live title' } }) },
-      sessionProjectionCache: { cachedSnapshot: () => ({ values: { title: 'cached title' } }) },
+      sessionProjections: {
+        snapshot: () => ({ values: { title: 'live title' } }),
+        getProjectionsFromCache: () => ({ values: { title: 'cached title' } }),
+      },
     })
     const resolved = resolveTitlesFromProjections(ctx, [record('session-a')], tmpdir())
     expect(resolved.titles.get('session-a')).toEqual({ title: 'live title', source: 'live' })
@@ -47,17 +49,46 @@ describe('resolveTitlesFromProjections：三级优先级', () => {
   it('冷会话取 checkpoint 快照（零 I/O）', () => {
     const ctx = fakeCtx({
       sessions: { get: () => undefined },
-      sessionProjections: { snapshot: () => ({ values: { title: 'should not be used' } }) },
-      sessionProjectionCache: { cachedSnapshot: () => ({ values: { title: 'cached title' } }) },
+      sessionProjections: {
+        snapshot: () => ({ values: { title: 'should not be used' } }),
+        getProjectionsFromCache: () => ({ values: { title: 'cached title' } }),
+      },
     })
     const resolved = resolveTitlesFromProjections(ctx, [record('session-b')], tmpdir())
     expect(resolved.titles.get('session-b')).toEqual({ title: 'cached title', source: 'cache' })
   })
 
+  it('冷会话读只点名 title 且接受更低格式代（与宿主 Session list 同口径）', () => {
+    const calls: unknown[][] = []
+    const ctx = fakeCtx({
+      sessions: { get: () => undefined },
+      sessionProjections: {
+        getProjectionsFromCache: (...args: unknown[]) => {
+          calls.push(args)
+          return { values: { title: 'cached title' } }
+        },
+      },
+    })
+    resolveTitlesFromProjections(ctx, [record('session-f')], tmpdir())
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.[1]).toEqual(['title'])
+    expect(calls[0]?.[2]).toEqual({ acceptLowerFormatVersion: true })
+  })
+
+  it('只剩已删的 sessionProjectionCache 服务时不再被当作缓存档（回落文件 / pending）', () => {
+    const ctx = fakeCtx({
+      sessions: { get: () => undefined },
+      sessionProjectionCache: { cachedSnapshot: () => ({ values: { title: 'legacy title' } }) },
+    })
+    const resolved = resolveTitlesFromProjections(ctx, [record('session-g')], tmpdir())
+    expect(resolved.titles.get('session-g')).toBeUndefined()
+    expect(resolved.pending.map(item => item.id)).toEqual(['session-g'])
+  })
+
   it('三级都没命中 → pending（由分帧流补齐）', () => {
     const ctx = fakeCtx({
       sessions: { get: () => undefined },
-      sessionProjectionCache: { cachedSnapshot: () => undefined },
+      sessionProjections: { getProjectionsFromCache: () => undefined },
     })
     const resolved = resolveTitlesFromProjections(ctx, [record('session-c')], tmpdir())
     expect(resolved.titles.size).toBe(0)
@@ -65,7 +96,7 @@ describe('resolveTitlesFromProjections：三级优先级', () => {
   })
 
   it('空标题（空串/空白）不算命中', () => {
-    const ctx = fakeCtx({ sessionProjectionCache: { cachedSnapshot: () => ({ values: { title: '   ' } }) } })
+    const ctx = fakeCtx({ sessionProjections: { getProjectionsFromCache: () => ({ values: { title: '   ' } }) } })
     const resolved = resolveTitlesFromProjections(ctx, [record('session-d')], tmpdir())
     expect(resolved.titles.size).toBe(0)
     expect(resolved.pending).toHaveLength(1)
@@ -80,9 +111,9 @@ describe('resolveTitlesFromProjections：三级优先级', () => {
   it('服务 get()/snapshot() 抛错只降级该条，不影响其余', () => {
     const ctx = fakeCtx({
       sessions: () => { throw new Error('sessions 服务炸了') },
-      sessionProjections: { snapshot: () => { throw new Error('snapshot 炸了') } },
-      sessionProjectionCache: {
-        cachedSnapshot: (header: unknown) => {
+      sessionProjections: {
+        snapshot: () => { throw new Error('snapshot 炸了') },
+        getProjectionsFromCache: (header: unknown) => {
           const id = (header as { id: string }).id
           if (id === 'session-bad') throw new Error('这条缓存坏了')
           return { values: { title: `title of ${id}` } }

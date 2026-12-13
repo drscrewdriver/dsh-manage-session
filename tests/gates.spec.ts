@@ -124,6 +124,16 @@ describe('gate 3：无损 JSON（核心）', () => {
     expect(gate.attribution?.field).toBe('.activeStep.lastSettled.actualTokens')
   })
 
+  it('投影停摆行（rc.1 的 meta[key].error）→ warn，并报出停在哪一步', () => {
+    // 0.3.0-rc.1 起投影 transition 抛错不再向上抛：该 key 停在它接受的前缀上、
+    // 由 meta[key].error 标记。这类行若按普通值判，会被当成「一个正常但对不上的值」。
+    const gate = gateLosslessJson({ title: { val: 'x' }, sessionStats: { seq: 41, stopped: true } })
+    expect(gate.level).toBe('warn')
+    expect(gate.evidence).toContain('sessionStats')
+    expect(gate.evidence).toContain('41')
+    expect(gate.detail).toMatchObject({ projection: 'sessionStats', stopped: true, seq: 41 })
+  })
+
   it('无归属信息时如实标 unknown', () => {
     const gate = gateLosslessJson({ mystery: { val: { x: undefined } } })
     expect(gate.attribution?.package).toBe('unknown')
