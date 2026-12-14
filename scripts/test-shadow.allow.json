@@ -1,0 +1,8 @@
+{
+  "allow": [
+    {
+      "file": "src/host/registry/archive-registry.ts",
+      "reason": "P1 撤编的官方 workspace 注册表子类参考实现：tsconfig 明确 exclude，且其 @deepseek-ai/dsh-workspace devDependency 已移除，测试无法 import（解析失败）。行为由 history/purge + session-deletion-provider 套件覆盖。"
+    }
+  ]
+}
