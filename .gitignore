@@ -9,3 +9,5 @@ lib/
 *.tgz
 package-lock.json
 _tmp-*
+
+.local/
