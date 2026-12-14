@@ -1,6 +1,6 @@
 # Changelog / 变更日志
 
-## 2.1.15 (2026-12-15)
+## 2.1.16-rc.1 (2026-12-15)
 
 - 新特性：会话检索支持会话 id / UUID 命中——查询串可直达 UUID（大小写折叠），带 `session-`/`session_` 前缀时剥离前缀再比；`工作区:` 前缀与标题/路径子串命中语义不变。
 - 验证：`npm run typecheck` 退 0；`npm test` 388 例全绿；client 套件全绿；`check-release` 与 `readme:check` 退 0。
