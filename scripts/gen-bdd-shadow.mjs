@@ -67,7 +67,7 @@ function listSources() {
 
 /* ------------------------------------------------------------------- derived */
 
-const VERSION_LITERAL = /(STAR_VERSION\s*=\s*)(['"])[^'"]*\2/g;
+const VERSION_LITERAL = /((?:STAR_VERSION|STEWARD_PLUGIN_VERSION)\s*=\s*)(['"])[^'"]*\2/g;
 
 /** Normalize build-stamped literals so a version bump never invalidates a mirror. */
 function normalize(text) {

@@ -5,7 +5,7 @@
 # @bdd-anchor: STEWARD_ENTRY_ID
 # @bdd-anchor: STEWARD_API_PREFIX
 # @bdd-anchor: STEWARD_PLUGIN_VERSION
-# @bdd-hash: d8e0e908ca59
+# @bdd-hash: c5d37d49e88c
 
 Feature: config
   作为本仓维护者
