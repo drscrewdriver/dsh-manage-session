@@ -5,7 +5,7 @@
 # @bdd-anchor: storageFileCandidates
 # @bdd-anchor: readArchiveSet
 # @bdd-anchor: StewardEditOutcome
-# @bdd-hash: 4b8361fec1b4
+# @bdd-hash: ddc5376c93a0
 
 Feature: host/history/archive-source
   作为本仓维护者

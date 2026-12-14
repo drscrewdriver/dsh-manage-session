@@ -4,7 +4,7 @@
 # @bdd-anchor: cleanupCommands
 # @bdd-anchor: cleanupCommandsText
 # @bdd-anchor: CleanupPanel
-# @bdd-hash: 4a1f61042037
+# @bdd-hash: 232b789ef26b
 
 Feature: client/cleanup-panel
   作为本仓维护者
