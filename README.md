@@ -10,18 +10,14 @@
 [![downloads](https://img.shields.io/npm/dt/dsh-manage-session.svg?label=downloads)](https://www.npmjs.com/package/dsh-manage-session)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![DSH Web plugin](https://img.shields.io/badge/DSH-Web%20plugin-0f766e.svg)](https://github.com/drscrewdriver/dsh-manage-session)
-[![DSH >=0.1.0-rc.2 <0.3.0-0](https://img.shields.io/badge/DSH-%3E%3D0.1.0--rc.2%20%3C0.3.0--0-2563eb.svg)](https://github.com/drscrewdriver/dsh-manage-session)
+[![DSH >=0.1.0-rc.2 <0.4.0-0](https://img.shields.io/badge/DSH-%3E%3D0.1.0--rc.2%20%3C0.4.0--0-2563eb.svg)](https://github.com/drscrewdriver/dsh-manage-session)
 
 </div>
 
 > 社区维护的 DeepSeek Harness（DSH）插件，非 DeepSeek AI 官方产品。
 
-本文描述 **2.1.8**。已发布变更见 [更新日志](CHANGELOG.md)。
+本文描述 **2.1.9**。已发布变更见 [更新日志](CHANGELOG.md)。
 
-<!-- hosts-sync:begin -->
-<!-- 由 scripts/sync-hosts.mjs 生成，勿手改；单源在 scripts/hosts.mjs -->
-支持 DSH 0.1.0-rc.2、0.1.0-rc.3、0.1.0-rc.6、0.1.0-rc.7、0.1.0-rc.8、0.1.1-rc.1、0.1.1-rc.2、0.1.2-rc.1、0.1.5-rc.1、0.1.5-rc.2、0.1.5-rc.3、0.1.7-rc.1、0.1.7-rc.2、0.2.0-rc.1、0.2.0-rc.2、0.2.1-rc.1、0.2.1-rc.2、0.2.1-rc.3、0.2.1-rc.4、0.2.1-rc.5、0.2.2-rc.1、0.2.2-rc.2、0.2.2-rc.3、0.2.2-rc.4、0.2.2-rc.5、0.3.0-rc.1（枚举 peer，逐 rc 实测白名单；alpha/beta 不在支持范围）。
-<!-- hosts-sync:end -->
 ## 功能概览
 
 把暂时不用的会话收进归档，需要时再恢复；删除先进回收站，不做不可逆的裸删。

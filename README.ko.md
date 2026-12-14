@@ -10,13 +10,13 @@
 [![downloads](https://img.shields.io/npm/dt/dsh-manage-session.svg?label=downloads)](https://www.npmjs.com/package/dsh-manage-session)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![DSH Web plugin](https://img.shields.io/badge/DSH-Web%20plugin-0f766e.svg)](https://github.com/drscrewdriver/dsh-manage-session)
-[![DSH >=0.1.0-rc.2 <0.3.0-0](https://img.shields.io/badge/DSH-%3E%3D0.1.0--rc.2%20%3C0.3.0--0-2563eb.svg)](https://github.com/drscrewdriver/dsh-manage-session)
+[![DSH >=0.1.0-rc.2 <0.4.0-0](https://img.shields.io/badge/DSH-%3E%3D0.1.0--rc.2%20%3C0.4.0--0-2563eb.svg)](https://github.com/drscrewdriver/dsh-manage-session)
 
 </div>
 
 > 커뮤니티가 관리하는 DeepSeek Harness(DSH) 플러그인이며 DeepSeek AI 공식 제품이 아닙니다.
 
-이 문서는 **2.1.8** 기준입니다. 변경 내역은 [기록](CHANGELOG.md)을 참고하세요.
+이 문서는 **2.1.9** 기준입니다. 변경 내역은 [기록](CHANGELOG.md)을 참고하세요.
 
 ## 기능 개요
 

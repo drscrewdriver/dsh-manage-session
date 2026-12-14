@@ -1,5 +1,10 @@
 # Changelog / 变更日志
 
+## 2.1.9 (2026-12-15)
+
+- 新特性：会话检索支持会话 id / UUID 命中——查询串可直达 UUID（大小写折叠），带 `session-`/`session_` 前缀时剥离前缀再比；`工作区:` 前缀与标题/路径子串命中语义不变。
+- 验证：`npm run typecheck` 退 0；`npm test` 388 例全绿；client 套件全绿；`check-release` 与 `readme:check` 退 0。
+
 ## 2.1.8 (2026-12-14)
 
 **重打 2.1.8：2.1.7 的 tag CI 止于 prepack 的 readme:check —— 十语 README 的版本行停在 2.1.4。**
