@@ -33,7 +33,7 @@
       "rcVersion": "2.1.10-rc.1",
       "type": "B",
       "published": {
-        "rc": false,
+        "rc": true,
         "release": false
       }
     },
