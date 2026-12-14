@@ -16,7 +16,7 @@
 
 > Extension DeepSeek Harness (DSH) maintenue par la communauté, non officielle.
 
-Ce document décrit **2.1.46**. Voir le [journal](CHANGELOG.md) pour les changements publiés.
+Ce document décrit **2.1.47-rc.1**. Voir le [journal](CHANGELOG.md) pour les changements publiés.
 
 ## Aperçu des fonctions
 
