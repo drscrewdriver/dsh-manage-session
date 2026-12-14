@@ -16,7 +16,7 @@
 
 > A community-maintained DeepSeek Harness (DSH) plugin, not an official DeepSeek AI product.
 
-This document describes **2.1.49-rc.1**. See the [changelog](CHANGELOG.md) for released changes.
+This document describes **2.1.49**. See the [changelog](CHANGELOG.md) for released changes.
 
 ## What it does
 
