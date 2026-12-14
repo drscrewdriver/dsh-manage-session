@@ -68,12 +68,15 @@
     "readme:gen": "node scripts/gen-readme.mjs",
     "readme:check": "node scripts/check-readme.mjs",
     "typecheck": "tsc -b --pretty false",
-    "test": "vitest run",
+    "test": "vitest run && node scripts/check-bdd-anchors.mjs",
     "session-purge": "node scripts/session-purge.mjs",
     "test:client": "node tests/client-store.test.mjs && node --import tsx tests/client-locales.test.mjs && node --import tsx tests/client-open-session.test.mjs && node --import tsx tests/client-sse.test.mjs && node --import tsx tests/client-filter.test.mjs && node --import tsx tests/client-session-actions.test.mjs && node --import tsx tests/client-open-in-app.test.mjs",
     "test:release": "node scripts/check-release.mjs",
     "check:version": "node scripts/star-version.mjs --check",
-    "prebuild": "node scripts/star-version.mjs"
+    "prebuild": "node scripts/star-version.mjs",
+    "bdd:gen": "node scripts/gen-bdd-shadow.mjs --write",
+    "bdd:check": "node scripts/gen-bdd-shadow.mjs --check",
+    "test:shadow": "node scripts/test-shadow.mjs --check"
   },
   "files": [
     "CHANGELOG.ja.md",
@@ -102,7 +105,8 @@
     "locale",
     "screenshots.json",
     "scripts/session-purge.mjs",
-    "src"
+    "src",
+    "bdd"
   ],
   "engines": {
     "node": ">=20",
