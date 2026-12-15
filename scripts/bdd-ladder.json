@@ -633,7 +633,7 @@
       "rcVersion": "2.1.60-rc.1",
       "type": "B",
       "published": {
-        "rc": false,
+        "rc": true,
         "release": false
       }
     },
