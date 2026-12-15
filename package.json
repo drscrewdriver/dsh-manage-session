@@ -76,7 +76,8 @@
     "prebuild": "node scripts/star-version.mjs",
     "bdd:gen": "node scripts/gen-bdd-shadow.mjs --write",
     "bdd:check": "node scripts/gen-bdd-shadow.mjs --check",
-    "test:shadow": "node scripts/test-shadow.mjs --check"
+    "test:shadow": "node scripts/test-shadow.mjs --check",
+    "lint": "eslint ."
   },
   "files": [
     "CHANGELOG.ja.md",
@@ -145,18 +146,23 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
     "@deepseek-ai/dsh-client-ui-slots": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-session": "0.2.1-rc.5",
     "@deepseek-ai/schemastery": "^3.18.4",
+    "@eslint/js": "10.0.1",
     "@types/node": "^24.0.0",
     "@types/react": "~18.3.1",
     "@types/react-dom": "^18.3.7",
     "cordis": "^4.0.0-rc.7",
+    "eslint": "10.11.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "^17.15.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "tsdown": "^0.22.2",
     "tsx": "^4.23.12",
     "typescript": "^5.6.0",
+    "typescript-eslint": "8.71.0",
     "vite-tsconfig-paths": "^6.1.1",
-    "vitest": "^4.1.1",
-    "@deepseek-ai/dsh-session": "0.2.1-rc.5"
+    "vitest": "^4.1.1"
   }
 }

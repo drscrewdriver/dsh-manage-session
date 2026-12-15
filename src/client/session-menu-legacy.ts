@@ -86,7 +86,7 @@ export function resolveLabels(lang: string | undefined): DeleteLabels {
  * 接受任意带这些字段的对象以便单测（不强依赖真实 DOM 类型）。
  */
 export function extractSessionIdFromFiber(startEl: unknown): string | undefined {
-  let el = startEl as { closest?: (s: string) => unknown; parentElement?: unknown } | null | undefined
+  const el = startEl as { closest?: (s: string) => unknown; parentElement?: unknown } | null | undefined
   // 先定位到会话行（treeitem）；不是行内元素直接放弃。
   let row: unknown = null
   if (el !== null && el !== undefined && typeof (el as { closest?: unknown }).closest === 'function') {

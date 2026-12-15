@@ -21,7 +21,8 @@ import {
   STEWARD_SETTINGS_NAMESPACE,
   type StewardConfig,
 } from '../config.ts'
-import { StewardCardScope, StewardSettingsCard, type CardTranslate } from './card.tsx'
+import type { StewardCardScope} from './card.tsx';
+import { StewardSettingsCard, type CardTranslate } from './card.tsx'
 import { stewardBridgeScope, withBridgeFallback, type BridgeScope } from './bridge-scope.ts'
 import { translate, type LocaleKey } from './locales.ts'
 import { registeredDictionaries } from './locale-registry.ts'

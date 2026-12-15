@@ -5,7 +5,7 @@
 # @bdd-anchor: translate
 # @bdd-anchor: NS
 # @bdd-anchor: inject
-# @bdd-hash: d40ddb4a8a88
+# @bdd-hash: 3aa0d32154b2
 
 Feature: client/index
   作为本仓维护者

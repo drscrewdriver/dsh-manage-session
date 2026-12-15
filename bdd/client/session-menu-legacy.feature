@@ -5,7 +5,7 @@
 # @bdd-anchor: pruneDuplicateDeleteRow
 # @bdd-anchor: DeleteLabels
 # @bdd-anchor: resolveLabels
-# @bdd-hash: a4817c2ccc20
+# @bdd-hash: ac1c301228be
 
 Feature: client/session-menu-legacy
   作为本仓维护者
