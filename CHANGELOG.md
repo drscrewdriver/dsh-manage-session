@@ -1,6 +1,6 @@
 # Changelog / 变更日志
 
-## 2.1.62-rc.1 (2026-12-16)
+## 2.1.62 (2026-12-16)
 
 - 适配：声明支持 DSH 0.3.0-rc.2 —— scripts/hosts.mjs 的 supportedHosts 追加 0.3.0-rc.2 一行，五个枚举 dsh peer 由单源重生成，pnpm-lock.yaml 随 specifier 同步重生；此前 peer 枚举止于 0.3.0-rc.1，profile 门禁因此拦下 2.1.61。
 - 验证：`npm run typecheck` 退 0；`npm test` 434 例全绿；`check-release`、`readme:check` 退 0。
