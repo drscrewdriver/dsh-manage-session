@@ -1,5 +1,10 @@
 # Changelog / 变更日志
 
+## 2.1.62-rc.1 (2026-12-16)
+
+- 适配：声明支持 DSH 0.3.0-rc.2 —— scripts/hosts.mjs 的 supportedHosts 追加 0.3.0-rc.2 一行，五个枚举 dsh peer 由单源重生成，pnpm-lock.yaml 随 specifier 同步重生；此前 peer 枚举止于 0.3.0-rc.1，profile 门禁因此拦下 2.1.61。
+- 验证：`npm run typecheck` 退 0；`npm test` 434 例全绿；`check-release`、`readme:check` 退 0。
+
 ## 2.1.61 (2026-12-15)
 
 - 新特性：会话检索支持会话 id / UUID 命中——查询串可直达 UUID（大小写折叠），带 `session-`/`session_` 前缀时剥离前缀再比；`工作区:` 前缀与标题/路径子串命中语义不变。
