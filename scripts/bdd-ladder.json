@@ -5,8 +5,8 @@
   "package": "dsh-manage-session",
   "baseVersion": "2.1.9",
   "from": "2.1.10",
-  "to": "2.1.61",
-  "totalSlices": 52,
+  "to": "2.1.66",
+  "totalSlices": 56,
   "versionFiles": [
     "package.json",
     "dsh.plugin.json",
@@ -648,6 +648,54 @@
         "rc": true,
         "release": true
       }
+    },
+    {
+      "index": 53,
+      "src": "src/client/favorite-filter.ts",
+      "mirror": "bdd/client/favorite-filter.feature",
+      "version": "2.1.63",
+      "rcVersion": "2.1.63-rc.1",
+      "type": "B",
+      "published": {
+        "rc": false,
+        "release": false
+      }
+    },
+    {
+      "index": 54,
+      "src": "src/client/batch-favorite.ts",
+      "mirror": "bdd/client/batch-favorite.feature",
+      "version": "2.1.64",
+      "rcVersion": "2.1.64-rc.1",
+      "type": "B",
+      "published": {
+        "rc": false,
+        "release": false
+      }
+    },
+    {
+      "index": 55,
+      "src": "src/client/favorite-confirm-dialog.tsx",
+      "mirror": "bdd/client/favorite-confirm-dialog.feature",
+      "version": "2.1.65",
+      "rcVersion": "2.1.65-rc.1",
+      "type": "B",
+      "published": {
+        "rc": false,
+        "release": false
+      }
+    },
+    {
+      "index": 56,
+      "src": "src/client/manage-styles.ts",
+      "mirror": "bdd/client/manage-styles.feature",
+      "version": "2.1.66",
+      "rcVersion": "2.1.66-rc.1",
+      "type": "B",
+      "published": {
+        "rc": false,
+        "release": false
+      }
     }
   ],
   "versionMentions": [
@@ -662,5 +710,8 @@
     "README.md",
     "README.pt.md",
     "README.ru.md"
+  ],
+  "skippedVersions": [
+    "2.1.62"
   ]
 }

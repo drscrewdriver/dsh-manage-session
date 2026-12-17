@@ -1,5 +1,18 @@
 # Changelog / 变更日志
 
+## Unreleased
+
+**新增收藏可见性、批量收藏与收藏保护确认（#8）。**
+
+### Added
+
+- **收藏行高亮与星标样式。** 已收藏会话卡片增加左侧色条与淡琥珀底（`dmss_rowFav`），未收藏星标使用深色描边；亮/暗主题跟随既有 `--dsw-alias-*` 令牌。
+- **批量收藏 / 取消收藏。** 批量条在「移动到工作区」与「删除」之间新增「★ 收藏所选」「取消收藏所选」，串行写 host 的 `session-history-favorite-set`；逐条收集失败并如实 toast，随后重取收藏集合。
+- **「显示收藏」过滤器。** 视图筛选区新增默认勾选的「显示收藏」；取消勾选后收藏会话不渲染、不计入工作区/组头计数、不进入全选与批量操作，同时退出「只看收藏」并清理已选收藏 id。
+- **收藏保护确认。** 批量删除或归档所选含收藏会话时，先弹确认浮层并显示收藏数量；确认后才执行，取消不动；不含收藏时保持既有删除两步确认/归档直执行路径。
+- **10 语文案与模块拆分。** `src/client/manage-locales.ts` 为 zh/en/ja/ko/fr/de/it/ru/es/pt 补齐新增键；`src/client/favorite-filter.ts`、`src/client/batch-favorite.ts`、`src/client/favorite-confirm-dialog.tsx`、`src/client/manage-styles.ts` 拆出纯函数、浮层与样式。
+- **验证：** `npm run typecheck` 退 0；`pnpm test` 438 例（47 文件）全绿；`npm run test:client` 全绿（新增 `client-favorite-filter` 8 例、`client-batch-favorite` 7 例）；`npm run build`、`npm run bdd:check`（56 镜像）、`npm run readme:check`、`node scripts/check-release.mjs` 退 0；`npm run lint` 0 error（66 warnings）。
+
 ## 2.1.62 (2026-12-16)
 
 - 适配：声明支持 DSH 0.3.0-rc.2 —— scripts/hosts.mjs 的 supportedHosts 追加 0.3.0-rc.2 一行，五个枚举 dsh peer 由单源重生成，pnpm-lock.yaml 随 specifier 同步重生；此前 peer 枚举止于 0.3.0-rc.1，profile 门禁因此拦下 2.1.61。

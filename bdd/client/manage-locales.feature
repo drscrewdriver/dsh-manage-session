@@ -5,7 +5,7 @@
 # @bdd-anchor: Dict
 # @bdd-anchor: en
 # @bdd-anchor: ja
-# @bdd-hash: a214e8f9c8f6
+# @bdd-hash: 795080a1bed0
 
 Feature: client/manage-locales
   作为本仓维护者

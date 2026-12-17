@@ -26,7 +26,7 @@ Put sessions you do not need aside as archived, bring them back anytime; delete 
 - **Workspace search**: workspace chips, a `workspace:` prefix and title/path substring filtering keep dozens of projects filterable.
 - **Restore and delete**: restore = unarchive (back to the sidebar); delete = archive first → move to the recycle bin → drop the uuid from bookkeeping, reversible.
 - **Recycle bin and periodic compaction**: `trash` moves a session into `~/.dsh/trash/manage-session/<batch>/`, `compact` merges aged batches per day/week/month into `.tar.zst`, `restore` puts them back.
-- **Favorites and batch actions**: star favorites, favourites-only view, batch archive and batch delete (two-step confirm).
+- **Favorites and batch actions**: star favorites, highlighted favourite rows, favourites-only view, a "Show favorites" toggle, batch favorite/unfavorite, batch archive and batch delete (favorites need confirmation first).
 - **Instant first paint + four-gate health check**: zero-I/O title sources plus frame-streamed backfill (373 ms for 252 sessions); log integrity / projection cache / lossless JSON / cold-read checkup.
 
 ## Screenshots
@@ -75,7 +75,7 @@ Settings namespace `manage-session`:
 - **Restore a session** — Select inside the "Archived" scope and hit "Unarchive"; it returns to its workspace.
 - **Delete a session** — Hit "Delete" twice; the session moves to the recycle bin and its uuid leaves bookkeeping immediately.
 - **Search a workspace** — Click a workspace chip, or type `workspace:keyword` in the search box.
-- **Favorites / favourites-only** — Click the star to favourite; tick "Favourites only" in the view menu.
+- **Favorites / favourites-only / show favorites** — Click the star to favourite (favourite rows are highlighted); tick "Favourites only" in the view menu; uncheck "Show favorites" to hide all favorites from rows, counts and batch actions; the batch bar can favorite/unfavorite the selection.
 
 ## Archive, delete and cleanup (deterministic script)
 

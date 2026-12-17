@@ -19,6 +19,10 @@ import {
   iconBtn, iconPin, iconRename, iconClone, iconCopy, iconFolder, iconGit, iconMove, iconTrash,
 } from './manage-icons.tsx'
 import { matchesCatalogText } from './session-filter.ts'
+import { isSessionVisible, pruneHiddenFavorites, visibleSelection, countFavorites } from './favorite-filter.ts'
+import { applyBatchFavorite, composeFavoriteToast } from './batch-favorite.ts'
+import { FavoriteBatchConfirm } from './favorite-confirm-dialog.tsx'
+import { injectManageStyles } from './manage-styles.ts'
 import {
   readPinnedIds, readArchivedIds, readLiveIds,
   capabilitiesOf, sortPinnedFirst,
@@ -44,87 +48,6 @@ function fallbackCopy(text: string, onOk: () => void): void {
     document.body.removeChild(ta)
     onOk()
   } catch { /* 失败不抛 */ }
-}
-
-/** 样式（幂等注入;类名沿用 dmss_ 前缀,与搜索面板共享视觉语言）。 */
-function injectManageStyles(): () => void {
-  if (typeof document === 'undefined') return () => {}
-  if (document.querySelector('style[data-plugin-css="dsh-manage-session/manage"]') !== null) return () => {}
-  const tag = document.createElement('style')
-  tag.dataset.plugin = 'dsh-manage-session'
-  tag.dataset.pluginCss = 'dsh-manage-session/manage'
-  tag.textContent = `
-.dmss_manageRoot{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;padding:0}
-.dmss_manageList{flex:1 1 auto;min-height:0;overflow-y:auto;margin:8px 0 0;padding:0 6px 10px}
-.dmss_group{margin-bottom:10px}
-.dmss_groupHead{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:6px 8px;background:var(--dsw-specific-tip);border-bottom:1px solid var(--dsw-alias-border-l2);cursor:pointer;user-select:none}
-.dmss_groupTitle{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}
-.dmss_groupCount{flex:none;color:var(--dsw-alias-label-caption);font-size:11px;font-variant-numeric:tabular-nums}
-/* 会话卡片网格：一行三张（1/3 宽），窄屏降两列 / 单列。 */
-/* 列数由 JS resolveColumns 算出后写成 --dmss-cols（repeat() 只吃整数，没法用 min(var(),2)）。
-   断点降档也在那里裁决，所以这里不再要媒体查询。 */
-.dmss_grid{display:grid;grid-template-columns:repeat(var(--dmss-cols,3),minmax(0,1fr));gap:8px;padding:8px}
-/* 1 列 = 大卡：标题放大、信息与动作常显（用户定标的「单独优化」形态）。 */
-.dmss_grid.dmss_gridOne .dmss_titleText{font-size:14px;line-height:20px;font-weight:600}
-.dmss_grid.dmss_gridOne .dmss_row{min-height:52px;padding:11px 13px;gap:5px}
-.dmss_grid.dmss_gridOne .dmss_meta{font-size:11.5px}
-.dmss_grid.dmss_gridOne .dmss_rowActions{opacity:1;justify-content:flex-end;gap:5px}
-.dmss_grid.dmss_gridOne .dmss_iconBtn{width:24px;height:24px}
-/* 卡片本体：标题行 + 工作区元信息两行，整块可点（打开会话）。 */
-.dmss_row{box-sizing:border-box;display:flex;flex-direction:column;align-items:stretch;gap:4px;min-width:0;height:auto;margin:0;padding:9px 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-3,rgba(127,127,127,.05));color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer;user-select:none;transition:border-color .14s ease-out,background-color .14s ease-out}
-.dmss_row:hover{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-interactive-bg-hover)}
-/* 单击选中态：告诉用户「点到了但没跳转」，双击才会打开会话。 */
-.dmss_rowActive{border-color:var(--dsw-alias-state-business-primary);box-shadow:inset 0 0 0 1px var(--dsw-alias-state-business-primary)}
-.dmss_rowTitle{display:flex;align-items:center;gap:6px;min-width:0;width:100%}
-.dmss_titleText{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;font-weight:500}
-.dmss_tag{flex:none;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.dmss_meta{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
-.dmss_check{flex:none;display:inline-flex;align-items:center}
-.dmss_check input{width:13px;height:13px;accent-color:var(--dsw-alias-state-business-primary);cursor:pointer}
-.dmss_tagArch{flex:none;color:var(--dsw-alias-state-warn-label,var(--dsw-alias-label-caption));font-size:10px;line-height:16px;border:1px solid currentColor;border-radius:999px;padding:0 6px;white-space:nowrap}
-.dmss_batchBar{flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 8px 10px;padding:9px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-3,rgba(127,127,127,.06));box-shadow:0 6px 16px rgba(0,0,0,.10);position:relative;z-index:3}
-.dmss_batchInfo{flex:0 1 auto;min-width:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:nowrap}
-.dmss_openError{display:flex;align-items:center;gap:8px;margin:6px 8px 0;padding:7px 10px;border:1px solid var(--dsw-alias-state-error-primary);border-radius:10px;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
-.dmss_openErrorText{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dmss_openErrorClose{flex:none;border:none;background:transparent;color:inherit;cursor:pointer;font-size:14px;line-height:1;padding:0 2px}
-.dmss_actBtn{height:26px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;border-radius:8px;padding:0 10px;font-size:12px;line-height:24px;white-space:nowrap}
-.dmss_actBtn:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.dmss_actBtn:disabled{cursor:not-allowed;opacity:.5}
-.dmss_btnDanger{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}
-.dmss_btnDangerSolid{background:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary);color:#fff;font-weight:600}
-.dmss_btnDangerSolid:hover{background:var(--dsw-alias-state-error-primary);filter:brightness(1.08);color:#fff}
-.dmss_manageHint{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;padding:8px 10px 0}
-.dmss_chips{display:flex;align-items:center;gap:6px;padding:8px 10px 0;flex:none;flex-wrap:wrap}
-.dmss_chip{height:24px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;border-radius:999px;padding:0 10px;font-size:12px;font-weight:500;line-height:22px;white-space:nowrap}
-.dmss_chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dmss_chipActive{background:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary)}
-.dmss_search{height:24px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-primary);border-radius:8px;padding:0 8px;font-size:12px;line-height:22px}
-.dmss_search:focus{outline:none;border-color:var(--dsw-alias-state-business-primary)}
-.dmss_status{color:var(--dsw-alias-label-tertiary);padding:10px 8px 8px;font-size:12px;line-height:18px}
-.dmss_empty{color:var(--dsw-alias-label-tertiary);padding:10px 8px 8px;font-size:12px;line-height:18px}
-.dmss_error{color:var(--dsw-alias-state-error-primary);padding:8px;font-size:12px;line-height:18px}
-/* 行内动作区：hover/focus-within 显示；触屏常显。 */
-.dmss_rowActions{display:flex;align-items:center;gap:3px;opacity:0;transition:opacity .12s;margin-top:2px}
-.dmss_row:hover .dmss_rowActions,.dmss_row:focus-within .dmss_rowActions{opacity:1}
-@media (hover:none){.dmss_rowActions{opacity:1}}
-/* 移动浮层的规则在 move-picker.tsx 的 MOVE_PICKER_CSS（独立 style 标签，legacy 臂共用）。 */
-.dmss_iconBtn{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:none;border-radius:5px;background:transparent;cursor:pointer;padding:0;color:var(--dsw-alias-label-tertiary);flex:none}
-.dmss_iconBtn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dmss_iconBtn:disabled{cursor:not-allowed;opacity:.4}
-.dmss_uuid{font-size:10px;color:var(--dsw-alias-label-caption);cursor:default;user-select:all}
-/* 分组头右侧按钮 */
-.dmss_groupActions{display:flex;align-items:center;gap:4px;flex:none}
-/* 置顶图钉 */
-.dmss_pinnedIcon{flex:none;color:var(--dsw-alias-state-warn-label,#d97706);font-size:11px;line-height:1}
-/* 就地成功/失败提示 */
-.dmss_toast{display:flex;align-items:center;gap:6px;margin:4px 8px 0;padding:6px 10px;border-radius:8px;font-size:12px;line-height:18px}
-.dmss_toastOk{background:rgba(22,163,74,.10);color:#15803d;border:1px solid rgba(22,163,74,.28)}
-.dmss_toastErr{background:rgba(220,38,38,.10);color:#b91c1c;border:1px solid rgba(220,38,38,.28)}
-`
-  document.head.appendChild(tag)
-  return () => {
-    if (tag.parentNode !== null) tag.parentNode.removeChild(tag)
-  }
 }
 
 /** 最近一次跳转失败的原因（跨重挂保留：退页失败后恢复面板页时还能看到）。 */
@@ -160,6 +83,10 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
   // 收藏（R6）:host 侧 JSON 域,挂载取一次,星标切换就地更新。
   const [favorites, setFavorites] = useState<ReadonlySet<string>>(new Set())
   const [favoritesOnly, setFavoritesOnly] = useState(false)
+  // 「显示收藏」默认勾选；仅组件内状态，不持久化（issue #8 R3）。
+  const [showFavorites, setShowFavorites] = useState(true)
+  // 含收藏的批量删除/归档确认（null = 未弹）。
+  const [favoriteConfirm, setFavoriteConfirm] = useState<null | { kind: 'purge' | 'archive'; n: number }>(null)
   // workspace 定位（Quest 板布局）:'' = 全部;选中的组单独显示。文本框过滤标题/路径。
   const [workspaceFilter, setWorkspaceFilter] = useState('')
   const [textFilter, setTextFilter] = useState('')
@@ -314,11 +241,9 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
   const manageGroups = useMemo<{ cwd: string; items: HostSessionItem[] }[]>(() => {
     if (sessions === null) return []
     const byCwd = new Map<string, HostSessionItem[]>()
+    const filter = { domain, workspaceFilter, favoriteIds: favorites, showFavorites, favoritesOnly }
     for (const item of sessions) {
-      if (domain === 'active' && item.archived === true) continue
-      if (domain === 'archived' && item.archived !== true) continue
-      if (favoritesOnly && !favorites.has(item.sessionId)) continue
-      if (workspaceFilter !== '' && item.cwd !== workspaceFilter) continue
+      if (!isSessionVisible(item, filter)) continue
       const list = byCwd.get(item.cwd)
       if (list === undefined) byCwd.set(item.cwd, [item])
       else list.push(item)
@@ -326,16 +251,15 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
     return [...byCwd.entries()]
       .sort((a, b) => (a[0] === '' ? 1 : 0) - (b[0] === '' ? 1 : 0) || a[0].localeCompare(b[0]))
       .map(([cwd, items]) => ({ cwd, items: sortPinnedFirst(items, pinnedIds) }))
-  }, [sessions, domain, favoritesOnly, favorites, workspaceFilter, pinnedIds])
+  }, [sessions, domain, favoritesOnly, favorites, showFavorites, workspaceFilter, pinnedIds])
 
   /** workspace chip 数据:全部/各 workspace 计数,按计数降序,未分组最后。 */
   const workspaceChips = useMemo<{ cwd: string; label: string; count: number }[]>(() => {
     if (sessions === null) return []
     const counts = new Map<string, number>()
+    const filter = { domain, workspaceFilter: '', favoriteIds: favorites, showFavorites, favoritesOnly }
     for (const item of sessions) {
-      if (domain === 'active' && item.archived === true) continue
-      if (domain === 'archived' && item.archived !== true) continue
-      if (favoritesOnly && !favorites.has(item.sessionId)) continue
+      if (!isSessionVisible(item, filter)) continue
       counts.set(item.cwd, (counts.get(item.cwd) ?? 0) + 1)
     }
     return [...counts.entries()]
@@ -345,7 +269,7 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
         count,
         label: cwd === '' ? translate(t, 'manage.group.nocwd') : (cwd.split(/[\/]/).pop() ?? cwd),
       }))
-  }, [sessions, domain, favoritesOnly, favorites, t])
+  }, [sessions, domain, favoritesOnly, favorites, showFavorites, t])
 
   /** chip 折叠:默认最多 8 个,超出折叠进「还有 N 个」。 */
   const visibleChips = useMemo(() => {
@@ -355,6 +279,16 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
 
   /** 文本过滤：支持 `工作区:` / `workspace:` 前缀（只比 cwd）；其余按标题/cwd 子串。 */
   const matchesText = (item: HostSessionItem): boolean => matchesCatalogText(item, textFilter)
+
+  /** 当前组内可见行（文本过滤后）。 */
+  const visibleGroupItems = (items: readonly HostSessionItem[]): HostSessionItem[] => items.filter(item => matchesText(item))
+  /** 当前可见行（收藏/域/工作区过滤 + 文本过滤），用于有效选择与空态。 */
+  const visibleRows = useMemo(
+    () => manageGroups.flatMap(group => group.items.filter(item => matchesCatalogText(item, textFilter))),
+    [manageGroups, textFilter],
+  )
+  const visibleIdSet = useMemo(() => new Set(visibleRows.map(item => item.sessionId)), [visibleRows])
+  const effectiveSelected = useMemo(() => visibleSelection(selected, visibleIdSet), [selected, visibleIdSet])
 
   const toggleCollapsed = (key: string): void => {
     setCollapsedGroups(prev => {
@@ -419,13 +353,24 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
     return translate(t, 'panel.untitled')
   }
 
-  /** 批量动作;删除两步确认。 */
+  /** 批量动作入口：先做收藏保护与删除两步确认，再交给 executeBatch。 */
   const runBatch = (kind: 'archive' | 'unarchive' | 'purge' | 'move'): void => {
-    const ids = [...selected]
-    if (ids.length === 0 || batch.busy) return
     // 'move' 不发单批请求：先弹目标选择浮层，选中后走 `handleMove`（session-move-batch）。
-    if (kind === 'move') { openMovePickerBatch(); return }
+    if (kind === 'move') { if (batch.busy) return; openMovePickerBatch(); return }
+    const ids = [...effectiveSelected]
+    if (ids.length === 0 || batch.busy) return
+    if (kind === 'purge' || kind === 'archive') {
+      const n = countFavorites(ids, favorites)
+      if (n > 0) { setFavoriteConfirm({ kind, n }); return }
+    }
     if (kind === 'purge' && !confirmPurge) { setConfirmPurge(true); return }
+    executeBatch(kind)
+  }
+
+  /** 执行已确认的批量动作（runBatch / 收藏确认浮层共用）。 */
+  const executeBatch = (kind: 'archive' | 'unarchive' | 'purge'): void => {
+    const ids = [...effectiveSelected]
+    if (ids.length === 0 || batch.busy) return
     setConfirmPurge(false)
     setBatch({ busy: true, message: '', ok: true })
     const method = kind === 'archive'
@@ -574,8 +519,26 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
 
   /** 批量入口：勾选集合 + 「已选 N 个」副标题。 */
   const openMovePickerBatch = (): void => {
-    const ids = [...selected]
+    const ids = [...effectiveSelected]
     openMovePicker(ids, translate(t, 'move.pickerSubBatch', { n: ids.length }))
+  }
+
+  /** 批量收藏/取消收藏：串行写 host，逐条收集失败，随后重取收藏集合并 toast。 */
+  const runBatchFavorite = (favorite: boolean): void => {
+    const ids = [...effectiveSelected]
+    if (ids.length === 0 || batch.busy) return
+    setBatch({ busy: true, message: '', ok: true })
+    void applyBatchFavorite(ids, favorite, (sessionId, flag) =>
+      callSteward<{ error?: string }>('session-history-favorite-set', { sessionId, favorite: flag })
+        .then(res => ({ ok: res.ok === true, error: res.error })))
+      .then((outcome) => {
+        const toast = composeFavoriteToast(outcome, favorite, (key, params) => translate(t, key as LocaleKey, params))
+        void callSteward<{ favorites?: string[] }>('session-history-favorites-list', {}).then((res) => {
+          if (res.ok && Array.isArray(res.favorites)) setFavorites(new Set(res.favorites))
+        }).catch(() => {})
+        setBatch({ busy: false, message: toast.text, ok: toast.ok })
+        showToast(toast.text, toast.ok)
+      })
   }
 
   /**
@@ -693,10 +656,10 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
   if (sessions === null) {
     return createElement('div', { className: 'dmss_status' }, translate(t, 'panel.loadingSessions'))
   }
-  if (sessions !== null && manageGroups.length === 0 && (workspaceFilter !== '' || textFilter.trim() !== '' || domain !== 'all' || favoritesOnly)) {
+  if (visibleRows.length === 0 && (workspaceFilter !== '' || textFilter.trim() !== '' || domain !== 'all' || favoritesOnly || !showFavorites)) {
     return createElement('div', { className: 'dmss_empty' }, translate(t, 'panel.noMatch'))
   }
-  if (manageGroups.length === 0) {
+  if (visibleRows.length === 0) {
     return createElement('div', { className: 'dmss_empty' }, translate(t, 'panel.noSessions'))
   }
 
@@ -757,8 +720,24 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
         type: 'button',
         className: `dmss_chip${favoritesOnly ? ' dmss_chipActive' : ''}`,
         'aria-pressed': favoritesOnly,
-        onClick: () => { setFavoritesOnly(v => !v) },
+        disabled: !showFavorites,
+        onClick: () => { if (showFavorites) setFavoritesOnly(v => !v) },
       }, `★ ${translate(t, 'filter.favorites')}`),
+      createElement('label', {
+        key: 'showFavorites',
+        className: 'dmss_filterToggle',
+        title: translate(t, 'filter.showFavorites'),
+      }, [
+        createElement('input', {
+          type: 'checkbox',
+          checked: showFavorites,
+          onChange: (e: { target: { checked: boolean } }) => {
+            setShowFavorites(e.target.checked)
+            if (!e.target.checked) { setFavoritesOnly(false); setSelected(prev => pruneHiddenFavorites(prev, favorites, false)) }
+          },
+        }),
+        createElement('span', null, translate(t, 'filter.showFavorites')),
+      ]),
     ]),
     createElement('div', { key: 'hint', className: 'dmss_manageHint' }, [
       translate(t, 'manage.hint'),
@@ -794,13 +773,13 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
           createElement('span', { key: 'check', className: 'dmss_check' },
             createElement('input', {
               type: 'checkbox',
-              checked: group.items.length > 0 && group.items.every(item => selected.has(item.sessionId)),
-              onChange: () => { toggleGroup(group.items) },
+              checked: visibleGroupItems(group.items).length > 0 && visibleGroupItems(group.items).every(item => selected.has(item.sessionId)),
+              onChange: () => { toggleGroup(visibleGroupItems(group.items)) },
               onClick: (e: { stopPropagation: () => void }) => { e.stopPropagation() },
               title: translate(t, 'manage.selectGroup'),
             })),
           createElement('span', { key: 'title', className: 'dmss_groupTitle' }, group.cwd === '' ? translate(t, 'manage.group.nocwd') : group.cwd),
-          createElement('span', { key: 'count', className: 'dmss_groupCount' }, `${group.items.filter(item => matchesText(item)).length}/${group.items.length}`),
+          createElement('span', { key: 'count', className: 'dmss_groupCount' }, `${visibleGroupItems(group.items).length}/${group.items.length}`),
           // explorer / git 按钮：只在 cwd 非空且 app 可用时渲染
           (group.cwd !== '' && (explorerApp !== undefined || gitApp !== undefined))
             ? createElement('div', { key: 'groupActs', className: 'dmss_groupActions' }, [
@@ -822,11 +801,11 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
         ...(collapsedGroups.has(group.cwd) ? [] : [createElement('div', {
           key: 'grid',
           className: `dmss_grid${cols === 1 ? ' dmss_gridOne' : ''}`,
-        }, group.items.filter(item => matchesText(item)).map(item => createElement('div', {
+        }, visibleGroupItems(group.items).map(item => createElement('div', {
           key: item.sessionId,
           role: 'button',
           tabIndex: 0,
-          className: `dmss_row${activeId === item.sessionId ? ' dmss_rowActive' : ''}`,
+          className: `dmss_row${activeId === item.sessionId ? ' dmss_rowActive' : ''}${favorites.has(item.sessionId) ? ' dmss_rowFav' : ''}`,
           title: translate(t, 'manage.row.openHint', { title: rowTitle(item) }),
           // 单击：只选中高亮（不跳转）——双击才打开，避免误触被抛出管理台。
           onClick: () => { setActiveId(item.sessionId) },
@@ -850,9 +829,8 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
             createElement('button', {
               key: 'star',
               type: 'button',
-              className: 'dmss_check',
+              className: `dmss_star${favorites.has(item.sessionId) ? ' dmss_starOn' : ''}`,
               title: translate(t, favorites.has(item.sessionId) ? 'star.on' : 'star.off'),
-              style: { border: 'none', background: 'transparent', cursor: 'pointer', fontSize: '13px', lineHeight: 1, padding: '0 2px', color: favorites.has(item.sessionId) ? 'var(--dsw-alias-state-warn-label, #d97706)' : 'var(--dsw-alias-label-caption)' },
               onClick: (e: { stopPropagation: () => void }) => { e.stopPropagation(); toggleFavorite(item.sessionId) },
               onDoubleClick: (e: { stopPropagation: () => void }) => { e.stopPropagation() },
             }, favorites.has(item.sessionId) ? '★' : '☆'),
@@ -939,11 +917,25 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
     }))
   }
 
-  if (selected.size > 0) {
+  if (favoriteConfirm !== null) {
+    const purge = favoriteConfirm.kind === 'purge'
+    children.push(createElement(FavoriteBatchConfirm, {
+      key: 'favoriteConfirm',
+      title: translate(t, purge ? 'confirm.batch.purgeTitle' : 'confirm.batch.archiveTitle'),
+      message: translate(t, purge ? 'confirm.batch.purgeFavorites' : 'confirm.batch.archiveFavorites', { n: favoriteConfirm.n }),
+      confirmLabel: translate(t, purge ? 'confirm.batch.purgeGo' : 'confirm.batch.archiveGo'),
+      cancelLabel: translate(t, 'confirm.batch.cancel'),
+      danger: purge,
+      onConfirm: () => { const kind = favoriteConfirm.kind; setFavoriteConfirm(null); executeBatch(kind) },
+      onCancel: () => { setFavoriteConfirm(null) },
+    }))
+  }
+
+  if (effectiveSelected.size > 0) {
     children.push(createElement('div', { key: 'batch', className: 'dmss_batchBar' }, [
       createElement('span', { key: 'info', className: 'dmss_batchInfo' }, batch.message !== ''
         ? batch.message
-        : translate(t, 'manage.selected', { n: selected.size })),
+        : translate(t, 'manage.selected', { n: effectiveSelected.size })),
       createElement('button', {
         key: 'archive', type: 'button', className: 'dmss_actBtn', disabled: batch.busy,
         onClick: () => { runBatch('archive') },
@@ -957,6 +949,14 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
         key: 'move', type: 'button', className: 'dmss_actBtn', disabled: batch.busy,
         onClick: () => { runBatch('move') },
       }, translate(t, 'move.batch')),
+      createElement('button', {
+        key: 'favoriteOn', type: 'button', className: 'dmss_actBtn', disabled: batch.busy,
+        onClick: () => { runBatchFavorite(true) },
+      }, translate(t, 'manage.batch.favoriteOn')),
+      createElement('button', {
+        key: 'favoriteOff', type: 'button', className: 'dmss_actBtn', disabled: batch.busy,
+        onClick: () => { runBatchFavorite(false) },
+      }, translate(t, 'manage.batch.favoriteOff')),
       createElement('button', {
         key: 'purge', type: 'button',
         // 两步确认的第二步：红底白字实心（对齐宿主原生危险按钮，用户定标

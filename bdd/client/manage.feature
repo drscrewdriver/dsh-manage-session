@@ -1,7 +1,7 @@
 # @bdd-source: src/client/manage.tsx
 # @bdd-anchor: ManageTranslate
 # @bdd-anchor: ManageConsole
-# @bdd-hash: af566e690322
+# @bdd-hash: f2f615c58a67
 
 Feature: client/manage
   作为本仓维护者
