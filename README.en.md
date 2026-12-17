@@ -16,7 +16,7 @@
 
 > A community-maintained DeepSeek Harness (DSH) plugin, not an official DeepSeek AI product.
 
-This document describes **2.1.62**. See the [changelog](CHANGELOG.md) for released changes.
+This document describes **2.1.63-rc.1**. See the [changelog](CHANGELOG.md) for released changes.
 
 ## What it does
 
@@ -26,7 +26,7 @@ Put sessions you do not need aside as archived, bring them back anytime; delete 
 - **Workspace search**: workspace chips, a `workspace:` prefix and title/path substring filtering keep dozens of projects filterable.
 - **Restore and delete**: restore = unarchive (back to the sidebar); delete = archive first → move to the recycle bin → drop the uuid from bookkeeping, reversible.
 - **Recycle bin and periodic compaction**: `trash` moves a session into `~/.dsh/trash/manage-session/<batch>/`, `compact` merges aged batches per day/week/month into `.tar.zst`, `restore` puts them back.
-- **Favorites and batch actions**: star favorites, highlighted favourite rows, favourites-only view, a "Show favorites" toggle, batch favorite/unfavorite, batch archive and batch delete (favorites need confirmation first).
+- **Favorites and batch actions**: star favorites, favourites-only view, batch archive and batch delete (two-step confirm).
 - **Instant first paint + four-gate health check**: zero-I/O title sources plus frame-streamed backfill (373 ms for 252 sessions); log integrity / projection cache / lossless JSON / cold-read checkup.
 
 ## Screenshots
@@ -75,7 +75,7 @@ Settings namespace `manage-session`:
 - **Restore a session** — Select inside the "Archived" scope and hit "Unarchive"; it returns to its workspace.
 - **Delete a session** — Hit "Delete" twice; the session moves to the recycle bin and its uuid leaves bookkeeping immediately.
 - **Search a workspace** — Click a workspace chip, or type `workspace:keyword` in the search box.
-- **Favorites / favourites-only / show favorites** — Click the star to favourite (favourite rows are highlighted); tick "Favourites only" in the view menu; uncheck "Show favorites" to hide all favorites from rows, counts and batch actions; the batch bar can favorite/unfavorite the selection.
+- **Favorites / favourites-only** — Click the star to favourite; tick "Favourites only" in the view menu.
 
 ## Archive, delete and cleanup (deterministic script)
 
