@@ -1,5 +1,11 @@
 # Changelog / 变更日志
 
+## Unreleased
+
+### Fixed
+
+- `source-kind` 体检门与署名转换改按宿主 `mapEventMessages` 的槽位遍历：`user/message` 的 `data.source`、`assistant/tool/result/system/developer` 的 `data.message.source`、`agent/inbox/spliced` 的 `data.inserted[]`、`session/title-llm-request` 的 `data.messages[]`，补上只读 `data.source` 漏检的旧署名；名字按 `plugin` ?? `name` 推断，无名记 `<unknown>` 并计入 `unresolved`；转换时无名行跳过并上报 `unresolvedLegacy`，保留 `name` 等其余字段，先备份后原子落盘不变。
+
 ## 2.1.63 (2026-12-17)
 
 **新增收藏可见性、批量收藏与收藏保护确认（#8）。**

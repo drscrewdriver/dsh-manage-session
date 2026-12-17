@@ -39,12 +39,16 @@ import type { GateLevel } from './gates.ts'
 /** v4 线起点的宿主版本（会话格式 v4 引入 producer-owned source kind）。 */
 export const V4_HOST_MIN = '0.1.7-rc.1'
 
-/** 旧署名（v3 形态）：`kind === 'plugin'` 且带独立 `plugin` 字段。 */
+/** 旧署名（v3 形态）：`kind === 'plugin'`。名字可能来自 `plugin`（旧写侧）或 `name`（部分插件写侧）。 */
 export interface LegacySource {
   kind: 'plugin'
-  plugin: string
+  plugin?: string
+  name?: string
   form?: unknown
 }
+
+/** 无 `plugin` / `name` 可推断的旧署名在统计里的归组名。 */
+export const UNKNOWN_LEGACY_PLUGIN = '<unknown>'
 
 /** 一份日志里的旧署名事实。 */
 export interface SourceKindFacts {
@@ -54,24 +58,64 @@ export interface SourceKindFacts {
   byPlugin: Record<string, number>
   /** 命中样例（seq + 插件名），最多 5 条，供证据展示。 */
   examples: { seq: number; plugin: string }[]
+  /** 其中无可推断插件名（`plugin`/`name` 均缺失）的行数。 */
+  unresolved?: number
   /** 日志 header 的格式代次（无从读取时 undefined）。 */
   headerVersion?: number
+}
+
+/** 与宿主 mapEventMessages 相同的槽位：用户消息在 data 本身，其余按事件类型取消息对象/数组。 */
+const MESSAGE_SLOT_EVENTS = new Set(['developer/message', 'system/message', 'assistant/message', 'tool/result'])
+
+/** 枚举一个事件里承载消息对象的槽位（返回原对象引用，可原地修改）。 */
+export function eventMessageSlots(event: { type?: unknown; data?: unknown }): Record<string, unknown>[] {
+  const data = event.data
+  if (typeof data !== 'object' || data === null) return []
+  const record = data as Record<string, unknown>
+  const type = event.type
+  if (type === 'user/message') return [record]
+  if (typeof type === 'string' && MESSAGE_SLOT_EVENTS.has(type)) {
+    const message = record['message']
+    return typeof message === 'object' && message !== null ? [message as Record<string, unknown>] : []
+  }
+  const key = type === 'agent/inbox/spliced' ? 'inserted' : type === 'session/title-llm-request' ? 'messages' : undefined
+  if (key === undefined || !Array.isArray(record[key])) return []
+  return (record[key] as unknown[]).filter((message): message is Record<string, unknown> =>
+    typeof message === 'object' && message !== null)
+}
+
+/** 是否旧署名（`kind === 'plugin'`）。 */
+export function isLegacyPluginSource(source: unknown): source is Record<string, unknown> {
+  return typeof source === 'object' && source !== null && (source as Record<string, unknown>)['kind'] === 'plugin'
+}
+
+/** 旧署名的生产者名：`plugin` ?? `name`；都没有返回 undefined（unresolved）。 */
+export function legacySourceName(source: unknown): string | undefined {
+  if (!isLegacyPluginSource(source)) return undefined
+  const plugin = source['plugin']
+  if (typeof plugin === 'string' && plugin !== '') return plugin
+  const name = source['name']
+  if (typeof name === 'string' && name !== '') return name
+  return undefined
 }
 
 /** 从解码后的日志提取旧署名事实（只读）。 */
 export function readSourceKindFacts(log: SessionLogRead): SourceKindFacts {
   const byPlugin: Record<string, number> = {}
   const examples: { seq: number; plugin: string }[] = []
+  let unresolved = 0
   for (const event of log.events) {
-    // 署名出现在事件 data.source（消息类事件的归属信息）；打包行已由解码层展开。
-    const data = event.data as { source?: unknown } | undefined
-    const source = data?.source as LegacySource | undefined
-    if (
-      source === undefined || typeof source !== 'object' ||
-      source.kind !== 'plugin' || typeof source.plugin !== 'string' || source.plugin === ''
-    ) continue
-    byPlugin[source.plugin] = (byPlugin[source.plugin] ?? 0) + 1
-    if (examples.length < 5) examples.push({ seq: event.seq, plugin: source.plugin })
+    // 署名在消息对象的 `source`：按宿主 mapEventMessages 的槽位遍历（user 在 data 本身，
+    // assistant/tool 等在 data.message，agent/inbox/spliced 在 data.inserted[]，标题请求在 data.messages[]）。
+    for (const message of eventMessageSlots(event)) {
+      const source = message['source']
+      if (!isLegacyPluginSource(source)) continue
+      const resolved = legacySourceName(source)
+      const name = resolved ?? UNKNOWN_LEGACY_PLUGIN
+      if (resolved === undefined) unresolved += 1
+      byPlugin[name] = (byPlugin[name] ?? 0) + 1
+      if (examples.length < 5) examples.push({ seq: event.seq, plugin: name })
+    }
   }
   const headerVersion = typeof log.header?.['version'] === 'number' ? log.header['version'] as number : undefined
   const legacyCount = Object.values(byPlugin).reduce((sum, n) => sum + n, 0)
@@ -79,6 +123,7 @@ export function readSourceKindFacts(log: SessionLogRead): SourceKindFacts {
     legacyCount,
     byPlugin,
     examples,
+    unresolved,
     ...(headerVersion === undefined ? {} : { headerVersion }),
   }
 }
@@ -109,6 +154,7 @@ export function gateSourceKind(facts: SourceKindFacts | undefined): {
     legacyCount: facts.legacyCount,
     byPlugin: facts.byPlugin,
     examples: facts.examples,
+    unresolved: facts.unresolved ?? 0,
     v4HostMin: V4_HOST_MIN,
   }
   if (version === undefined) {
@@ -127,10 +173,12 @@ export function gateSourceKind(facts: SourceKindFacts | undefined): {
     return { id: 'source-kind', level: 'ok', evidence: `格式代次 v${version}：全部插件署名均为 producer-owned kind（plugin:<name>）`, detail }
   }
   const summary = plugins.map(([name, count]) => `${name}×${count}`).join('、')
+  const unresolved = facts.unresolved ?? 0
   return {
     id: 'source-kind',
     level: 'warn',
-    evidence: `格式代次 v${version} 但存在 ${facts.legacyCount} 行旧署名（${summary}）：宿主 v4 拒绝该形态，未适配插件读回判断也会失配；可执行署名转换`,
+    evidence: `格式代次 v${version} 但存在 ${facts.legacyCount} 行旧署名（${summary}）：宿主 v4 拒绝该形态，未适配插件读回判断也会失配；可执行署名转换` +
+      (unresolved > 0 ? `（其中 ${unresolved} 行无可推断的插件名，转换会跳过并上报 unresolvedLegacy）` : ''),
     detail,
   }
 }
@@ -152,6 +200,8 @@ export interface SourceKindMigrationOutcome {
    * `isFirstPartyLegacyProducer`）。跳过是如实上报，不是静默丢弃。
    */
   skippedFirstParty?: Record<string, number>
+  /** 无可推断插件名的旧署名行数（plugin/name 均缺失，跳过不改写）。 */
+  unresolvedLegacy?: number
   error?: string
 }
 
@@ -165,12 +215,14 @@ export interface SourceKindMigrationOutcome {
  * 第一方名由 `FIRST_PARTY_RENAMED_PRODUCERS` / `FIRST_PARTY_SAME_NAME_PRODUCERS`
  * 判定，`migrateSessionSourceKind` 命中即跳过并如实上报（宿主迁移职权，不代转换）。
  */
-export function migrateLegacySource(source: unknown): Record<string, unknown> | undefined {
-  if (typeof source !== 'object' || source === null) return undefined
-  const record = source as Record<string, unknown>
-  if (record['kind'] !== 'plugin' || typeof record['plugin'] !== 'string' || record['plugin'] === '') return undefined
-  const { plugin, ...rest } = record
-  return { ...rest, kind: `plugin:${plugin as string}` }
+export function migrateLegacySource(source: unknown, name?: string): Record<string, unknown> | undefined {
+  if (!isLegacyPluginSource(source)) return undefined
+  const resolved = name !== undefined && name !== '' ? name : legacySourceName(source)
+  if (resolved === undefined || resolved === UNKNOWN_LEGACY_PLUGIN) return undefined
+  // 只删除 `plugin` 键；`name`、`form` 等其余字段一律保留（按名推断时 name 仍可读回）。
+  const rest: Record<string, unknown> = { ...source }
+  delete rest['plugin']
+  return { ...rest, kind: `plugin:${resolved}` }
 }
 
 /**
@@ -267,6 +319,7 @@ export function migrateSessionSourceKind(
   let changedRows = 0
   const byPlugin: Record<string, number> = {}
   const skippedFirstParty: Record<string, number> = {}
+  let unresolvedLegacy = 0
   const rewritten = lines.map((line, index) => {
     if (index === 0 || line.trim() === '') return line
     let parsed: unknown
@@ -277,27 +330,34 @@ export function migrateSessionSourceKind(
     }
     if (typeof parsed !== 'object' || parsed === null) return line
     const record = parsed as Record<string, unknown>
-    const data = record['data'] as Record<string, unknown> | undefined
-    if (data === undefined || typeof data !== 'object') return line
-    const legacy = data['source'] as Record<string, unknown> | undefined
-    if (
-      legacy === undefined || typeof legacy !== 'object' ||
-      legacy['kind'] !== 'plugin' || typeof legacy['plugin'] !== 'string' || legacy['plugin'] === ''
-    ) return line
-    const plugin = legacy['plugin'] as string
-    // ST1：第一方名跳过——宿主 producerKind 对它们走改名表/同名裸 kind（还有
-    // role 敏感分支），无条件加前缀会写出宿主永不产出的 kind，静默损坏归因。
-    // 跳过并如实上报，交还宿主迁移（防过度操作红线）。
-    if (isFirstPartyLegacyProducer(plugin)) {
-      skippedFirstParty[plugin] = (skippedFirstParty[plugin] ?? 0) + 1
-      return line
+    // 与体检门同一套槽位：user/message 在 data 本身，assistant/tool 在 data.message，
+    // agent/inbox/spliced 在 data.inserted[]，session/title-llm-request 在 data.messages[]。
+    const messages = eventMessageSlots({ type: record['type'], data: record['data'] })
+    if (messages.length === 0) return line
+    let changed = false
+    for (const message of messages) {
+      const legacy = message['source']
+      if (!isLegacyPluginSource(legacy)) continue
+      const plugin = legacySourceName(legacy)
+      if (plugin === undefined) {
+        unresolvedLegacy += 1
+        continue
+      }
+      // ST1：第一方名跳过——宿主 producerKind 对它们走改名表/同名裸 kind（还有
+      // role 敏感分支），无条件加前缀会写出宿主永不产出的 kind，静默损坏归因。
+      // 跳过并如实上报，交还宿主迁移（防过度操作红线）。
+      if (isFirstPartyLegacyProducer(plugin)) {
+        skippedFirstParty[plugin] = (skippedFirstParty[plugin] ?? 0) + 1
+        continue
+      }
+      const migrated = migrateLegacySource(legacy, plugin)
+      if (migrated === undefined) continue
+      message['source'] = migrated
+      changed = true
+      changedRows += 1
+      byPlugin[plugin] = (byPlugin[plugin] ?? 0) + 1
     }
-    const migrated = migrateLegacySource(legacy)
-    if (migrated === undefined) return line
-    data['source'] = migrated
-    changedRows += 1
-    byPlugin[plugin] = (byPlugin[plugin] ?? 0) + 1
-    return JSON.stringify(record)
+    return changed ? JSON.stringify(record) : line
   })
   if (changedRows === 0) {
     const skippedTotal = Object.values(skippedFirstParty).reduce((sum, n) => sum + n, 0)
@@ -308,6 +368,7 @@ export function migrateSessionSourceKind(
       changedRows: 0,
       byPlugin: {},
       ...(skippedTotal > 0 ? { skippedFirstParty } : {}),
+      ...(unresolvedLegacy > 0 ? { unresolvedLegacy } : {}),
     }
   }
 
@@ -328,6 +389,7 @@ export function migrateSessionSourceKind(
       changedRows,
       byPlugin,
       ...(Object.keys(skippedFirstParty).length > 0 ? { skippedFirstParty } : {}),
+      ...(unresolvedLegacy > 0 ? { unresolvedLegacy } : {}),
     }
   } catch (err) {
     return failure(`转换落盘失败（原文件未动，备份${existsSync(backup) ? '已生成' : '未生成'}）：${String(err instanceof Error ? err.message : err)}`)

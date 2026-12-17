@@ -40,7 +40,7 @@ afterAll(() => {
 function writeLog(name: string, version: number, sources: (Record<string, unknown> | undefined)[]): string {
   const lines = [JSON.stringify({ type: 'session', version })]
   sources.forEach((source, index) => {
-    lines.push(JSON.stringify({ type: 'assistant/message', seq: index, time: index + 1, data: { ...(source === undefined ? {} : { source }) } }))
+    lines.push(JSON.stringify({ type: 'assistant/message', seq: index, time: index + 1, data: { message: { ...(source === undefined ? {} : { source }) } } }))
   })
   const path = join(dir, name)
   writeFileSync(path, zlib.zstdCompressSync(Buffer.from(lines.join('\n'), 'utf8')))
@@ -53,10 +53,10 @@ const modernSource = { kind: 'plugin:memory', form: 'recall' }
 describe('readSourceKindFacts', () => {
   it('统计旧署名行并按插件归组', () => {
     const events: DecodedEvent[] = [
-      { type: 'assistant/message', seq: 0, time: 1, data: { source: legacySource } },
-      { type: 'assistant/message', seq: 1, time: 2, data: { source: { ...legacySource } } },
-      { type: 'assistant/message', seq: 2, time: 3, data: { source: modernSource } },
-      { type: 'assistant/message', seq: 3, time: 4, data: {} },
+      { type: 'assistant/message', seq: 0, time: 1, data: { message: { source: legacySource } } },
+      { type: 'assistant/message', seq: 1, time: 2, data: { message: { source: { ...legacySource } } } },
+      { type: 'assistant/message', seq: 2, time: 3, data: { message: { source: modernSource } } },
+      { type: 'assistant/message', seq: 3, time: 4, data: { message: {} } },
     ]
     const facts = readSourceKindFacts({ events, frames: 1, recoveredFromTorn: 0, issues: [], decoder: 'local', header: { type: 'session', version: 4 } })
     expect(facts.legacyCount).toBe(2)
@@ -99,7 +99,7 @@ describe('migrateSessionSourceKind', () => {
     expect(existsSync(outcome.backup as string)).toBe(true)
 
     const after = decodeSessionLogFile(path)
-    const sources = after.events.map(event => (event.data as { source?: Record<string, unknown> }).source)
+    const sources = after.events.map(event => (event.data as { message?: { source?: Record<string, unknown> } }).message?.source)
     expect(sources[0]).toEqual({ kind: 'plugin:memory', form: 'recall' })
     expect(sources[1]).toEqual({ kind: 'plugin:memory', form: 'recall' })
     expect(sources[2]).toEqual({ kind: 'plugin:memory', form: 'notice' })
@@ -159,7 +159,7 @@ describe('migrateSessionSourceKind', () => {
     })
     // 跳过行保持原字节：宿主迁移前不出现宿主永不产出的 kind。
     const after = decodeSessionLogFile(path)
-    const sources = after.events.map(event => (event.data as { source?: Record<string, unknown> }).source)
+    const sources = after.events.map(event => (event.data as { message?: { source?: Record<string, unknown> } }).message?.source)
     expect(sources[0]).toEqual({ kind: 'plugin', plugin: 'goal', form: 'notice' })
     expect(sources[3]).toEqual({ kind: 'plugin', plugin: '@deepseek-ai/dsh-system-prompt' })
     expect(sources[4]).toEqual({ kind: 'plugin:memory', form: 'recall' })
@@ -204,5 +204,88 @@ describe('migrateSessionSourceKind', () => {
     expect(after.events.length).toBeGreaterThanOrEqual(2)
     // seq 连续性：宿主读回不得因重压缩产生缺口或撕裂。
     after.events.forEach((event, index) => expect(event.seq).toBe(index))
+  })
+})
+/** 写一份任意事件行的最小 zstd 日志（每行自动补 seq/time）。 */
+function writeRawLog(name: string, version: number, rows: Record<string, unknown>[]): string {
+  const lines = [JSON.stringify({ type: 'session', version })]
+  rows.forEach((row, index) => {
+    lines.push(JSON.stringify({ seq: index, time: index + 1, ...row }))
+  })
+  const path = join(dir, name)
+  writeFileSync(path, zlib.zstdCompressSync(Buffer.from(lines.join('\n'), 'utf8')))
+  return path
+}
+
+describe('source-kind 槽位补洞（v4 日志）', () => {
+  it('① user/message 的 data.source {kind:plugin,name:session-guard} → 检出并 warn', () => {
+    const path = writeRawLog('v4-user-name.jsonl.zstd', 4, [
+      { type: 'user/message', data: { id: 'u1', role: 'user', source: { kind: 'plugin', name: 'session-guard' } } },
+    ])
+    const log = decodeSessionLogFile(path)
+    const facts = readSourceKindFacts(log)
+    expect(facts.legacyCount).toBe(1)
+    expect(facts.byPlugin).toEqual({ 'session-guard': 1 })
+    expect(facts.unresolved).toBe(0)
+    const report = buildSessionReport({ sessionId: 'sess-user-name', generations: undefined, log, dshHome: home })
+    expect(report.gates.find(gate => gate.id === 'source-kind')?.level).toBe('warn')
+    const gate = gateSourceKind({ ...facts, headerVersion: 4 })
+    expect(gate.level).toBe('warn')
+    expect(gate.detail?.['byPlugin']).toEqual({ 'session-guard': 1 })
+  })
+
+  it('② assistant/tool 的 data.message.source 与数组槽位（inserted/messages）→ 检出', () => {
+    const path = writeRawLog('v4-message-slots.jsonl.zstd', 4, [
+      { type: 'assistant/message', data: { message: { role: 'assistant', source: { kind: 'plugin', plugin: 'acme' } } } },
+      { type: 'tool/result', data: { message: { role: 'tool', source: { kind: 'plugin', plugin: 'acme' } }, toolCallId: 'c1' } },
+      { type: 'agent/inbox/spliced', data: { inserted: [{ source: { kind: 'plugin', plugin: 'acme' } }, { source: { kind: 'plugin:acme' } }] } },
+      { type: 'session/title-llm-request', data: { messages: [{ role: 'user', source: { kind: 'plugin', name: 'acme' } }] } },
+    ])
+    const facts = readSourceKindFacts(decodeSessionLogFile(path))
+    expect(facts.legacyCount).toBe(4)
+    expect(facts.byPlugin).toEqual({ acme: 4 })
+    expect(facts.unresolved).toBe(0)
+    expect(gateSourceKind(facts).level).toBe('warn')
+  })
+
+  it('③ {kind:plugin} 无名：检出、迁移跳过并上报 unresolvedLegacy=1、文件字节不变', () => {
+    const path = writeRawLog('v4-unresolved.jsonl.zstd', 4, [
+      { type: 'user/message', data: { role: 'user', source: { kind: 'plugin' } } },
+    ])
+    const before = readFileSync(path)
+    const facts = readSourceKindFacts(decodeSessionLogFile(path))
+    expect(facts.legacyCount).toBe(1)
+    expect(facts.byPlugin).toEqual({ '<unknown>': 1 })
+    expect(facts.unresolved).toBe(1)
+    const gate = gateSourceKind(facts)
+    expect(gate.level).toBe('warn')
+    expect(gate.detail?.['unresolved']).toBe(1)
+    expect(gate.evidence).toContain('unresolvedLegacy')
+    const outcome = migrateSessionSourceKind('sess-unresolved', path, decodeSessionLogFile(path), home, () => 1_700_000_000_300)
+    expect(outcome.ok).toBe(true)
+    expect(outcome.changedRows).toBe(0)
+    expect(outcome.unresolvedLegacy).toBe(1)
+    expect(outcome.backup).toBeUndefined()
+    expect(readFileSync(path).equals(before)).toBe(true)
+  })
+
+  it('迁移遍历全部槽位：name 推断成功并保留 name 字段，plugin 键删除', () => {
+    const path = writeRawLog('v4-slot-migrate.jsonl.zstd', 4, [
+      { type: 'user/message', data: { role: 'user', source: { kind: 'plugin', name: 'session-guard', form: 'notice' } } },
+      { type: 'assistant/message', data: { message: { role: 'assistant', source: { kind: 'plugin', plugin: 'acme', form: 'x' } } } },
+      { type: 'agent/inbox/spliced', data: { inserted: [{ source: { kind: 'plugin', plugin: 'acme' } }] } },
+      { type: 'session/title-llm-request', data: { messages: [{ source: { kind: 'plugin', name: 'acme' } }] } },
+    ])
+    const outcome = migrateSessionSourceKind('sess-slots', path, decodeSessionLogFile(path), home, () => 1_700_000_000_400)
+    expect(outcome.ok).toBe(true)
+    expect(outcome.changedRows).toBe(4)
+    expect(outcome.byPlugin).toEqual({ 'session-guard': 1, acme: 3 })
+    const after = decodeSessionLogFile(path)
+    const events = after.events as unknown as { data: Record<string, any> }[]
+    expect(events[0]!.data['source']).toEqual({ kind: 'plugin:session-guard', name: 'session-guard', form: 'notice' })
+    expect(events[1]!.data['message'].source).toEqual({ kind: 'plugin:acme', form: 'x' })
+    expect(events[2]!.data['inserted'][0].source).toEqual({ kind: 'plugin:acme' })
+    expect(events[3]!.data['messages'][0].source).toEqual({ kind: 'plugin:acme', name: 'acme' })
+    expect(readSourceKindFacts(after).legacyCount).toBe(0)
   })
 })

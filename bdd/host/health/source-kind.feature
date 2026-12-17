@@ -1,11 +1,11 @@
 # @bdd-source: src/host/health/source-kind.ts
 # @bdd-anchor: V4_HOST_MIN
 # @bdd-anchor: LegacySource
+# @bdd-anchor: UNKNOWN_LEGACY_PLUGIN
 # @bdd-anchor: SourceKindFacts
-# @bdd-anchor: readSourceKindFacts
-# @bdd-anchor: gateSourceKind
-# @bdd-anchor: SourceKindMigrationOutcome
-# @bdd-hash: b20f184418ad
+# @bdd-anchor: eventMessageSlots
+# @bdd-anchor: isLegacyPluginSource
+# @bdd-hash: 5977c8ad4855
 
 Feature: host/health/source-kind
   作为本仓维护者
@@ -14,7 +14,7 @@ Feature: host/health/source-kind
 
   Scenario: 【现状】host/health/source-kind 的导出面与锚点一致
     Given 源码文件 "src/host/health/source-kind.ts" 存在于当前工作树
-    And 其导出面包含 `V4_HOST_MIN`、`LegacySource`、`SourceKindFacts`、`readSourceKindFacts`、`gateSourceKind`、`SourceKindMigrationOutcome`
+    And 其导出面包含 `V4_HOST_MIN`、`LegacySource`、`UNKNOWN_LEGACY_PLUGIN`、`SourceKindFacts`、`eventMessageSlots`、`isLegacyPluginSource`
     When 运行本仓门禁测试（含 bdd-anchors 核对）
     Then 镜像 bdd/host/health/source-kind.feature 的锚点与源码导出一一对应
 
