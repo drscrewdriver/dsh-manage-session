@@ -657,8 +657,8 @@
       "rcVersion": "2.1.63-rc.1",
       "type": "B",
       "published": {
-        "rc": false,
-        "release": false
+        "rc": true,
+        "release": true
       }
     },
     {
@@ -669,8 +669,8 @@
       "rcVersion": "2.1.64-rc.1",
       "type": "B",
       "published": {
-        "rc": false,
-        "release": false
+        "rc": true,
+        "release": true
       }
     },
     {
@@ -681,8 +681,8 @@
       "rcVersion": "2.1.65-rc.1",
       "type": "B",
       "published": {
-        "rc": false,
-        "release": false
+        "rc": true,
+        "release": true
       }
     },
     {
