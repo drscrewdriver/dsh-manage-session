@@ -46,6 +46,42 @@ const LEVEL_LABEL = {
  */
 const SCAN_BATCH = 5
 
+export interface HealthScanCall {
+  <T>(method: string, body: unknown, timeout?: number): Promise<Partial<T> & { ok: boolean; error?: string }>
+}
+
+/**
+ * 跑完一轮真实的分批体检。
+ *
+ * 首批**绝不带 `resume`**：宿主无缓存时对 resume 只回 `cached:false` + `scanned:0`，
+ * 若把 `scanned:0` 当成「语料已走完」，空 findings 就会被显示成「未发现异常会话」。
+ * `resume` 只留给挂载时的一次缓存探测（见组件里的 useEffect）。
+ */
+export async function collectHealthFindings(
+  call: HealthScanCall,
+  onProgress?: (done: number, total: number) => void,
+): Promise<{ findings?: HealthReport[]; error?: string }> {
+  const collected: HealthReport[] = []
+  let offset = 0
+  for (;;) {
+    const res = await call<HealthScanResponse>(
+      'session-health-scan',
+      { limit: SCAN_BATCH, offset, onlyProblems: true },
+      120_000,
+    )
+    if (res.ok !== true) return { error: res.error ?? '体检失败' }
+    // 防御：真扫描不该回 cached；万一回了也不把它的 scanned:0 当扫描结果。
+    if (res.cached === true) return { findings: collected.length > 0 ? collected : (res.findings ?? []) }
+    const total = res.total ?? 0
+    const scanned = res.scanned ?? 0
+    collected.push(...(res.findings ?? []))
+    offset += scanned
+    onProgress?.(offset, total)
+    if (scanned === 0 || offset >= total) break
+  }
+  return { findings: collected }
+}
+
 /**
  * 把缓存生成时刻折成一个粗粒度的相对时间 key。
  *
@@ -122,9 +158,8 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
     return () => { clearInterval(timer) }
   }, [scanning, startedAt])
 
-  const runScan = (options?: { forceRefresh?: boolean }): void => {
-    // 「刷新」跳过首批的缓存探测，强制重扫；首次体检则允许直接吃缓存。
-    const forceRefresh = options?.forceRefresh === true
+  const runScan = (): void => {
+    // 「开始体检」/「刷新」一律走真实扫描；缓存只由挂载时的 resume 探测读取。
     setScanning(true)
     setError(null)
     setDetail(null)
@@ -136,44 +171,15 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
     setStartedAt(Date.now())
     setElapsedMs(0)
     void (async () => {
-      const collected: HealthReport[] = []
-      let offset = 0
       try {
-        for (;;) {
-          const res = await callHostAny<HealthScanResponse>(
-            'session-health-scan',
-            {
-              limit: SCAN_BATCH,
-              offset,
-              onlyProblems: true,
-              ...(offset === 0 && !forceRefresh ? { resume: true } : {}),
-            },
-            120_000,
-          )
-          if (res.ok !== true) {
-            setError(res.error ?? '体检失败')
-            return
-          }
-          // 缓存命中：零扫描直接出内容，带生成时间供面板标注「这是多久前的」。
-          if (res.cached === true) {
-            setFindings(res.findings ?? [])
-            setCacheInfo({
-              generatedAt: res.generatedAt ?? 0,
-              total: res.total ?? 0,
-              currentTotal: res.currentTotal ?? res.total ?? 0,
-            })
-            setProgress(null)
-            return
-          }
-          const total = res.total ?? 0
-          const scanned = res.scanned ?? 0
-          collected.push(...(res.findings ?? []))
-          offset += scanned
-          setProgress({ done: offset, total })
-          // scanned 为 0 = 本批没有可扫的会话；offset >= total = 语料已走完。
-          if (scanned === 0 || offset >= total) break
+        const { findings, error: scanError } = await collectHealthFindings(callHostAny, (done, total) => {
+          setProgress({ done, total })
+        })
+        if (scanError !== undefined) {
+          setError(scanError)
+          return
         }
-        setFindings(collected)
+        setFindings(findings ?? [])
       } catch (err: unknown) {
         setError(String(err instanceof Error ? err.message : err))
       } finally {
@@ -339,7 +345,7 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
         key: 'r',
         type: 'button',
         className: 'dms_actBtn',
-        onClick: () => { runScan({ forceRefresh: true }) },
+        onClick: runScan,
       }, translate(t, 'health.cache.refresh')),
     ]))
   }
