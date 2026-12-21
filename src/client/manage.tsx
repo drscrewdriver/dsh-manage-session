@@ -20,6 +20,7 @@ import {
 } from './manage-icons.tsx'
 import { matchesCatalogText } from './session-filter.ts'
 import { isSessionVisible, pruneHiddenFavorites, visibleSelection, countFavorites } from './favorite-filter.ts'
+import { EMPTY_TIME_FILTER, resolveTimeRanges, hasActiveTimeFilter, type TimeFilterState } from './time-filter.ts'
 import { applyBatchFavorite, composeFavoriteToast } from './batch-favorite.ts'
 import { FavoriteBatchConfirm } from './favorite-confirm-dialog.tsx'
 import { injectManageStyles } from './manage-styles.ts'
@@ -90,6 +91,8 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
   // workspace 定位（Quest 板布局）:'' = 全部;选中的组单独显示。文本框过滤标题/路径。
   const [workspaceFilter, setWorkspaceFilter] = useState('')
   const [textFilter, setTextFilter] = useState('')
+  // 时间筛选（创建/最后活跃两组日期区间；空=不限）。
+  const [timeFilter, setTimeFilter] = useState<TimeFilterState>(EMPTY_TIME_FILTER)
   const [showAllWorkspaces, setShowAllWorkspaces] = useState(false)
   // 分组收拢:勾选的组键(cwd);定位 chip 选中时该组自动展开。
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set())
@@ -238,10 +241,17 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
   }, [])
 
   // workspace（cwd）分组,未分组排最后;域过滤（archived 缺省按活跃对待,兼容旧宿主半）。
+  /** 时间区间解析（useMemo 算一次）+ 是否激活 + 单字段更新帮助函数。 */
+  const timeRanges = useMemo(() => resolveTimeRanges(timeFilter), [timeFilter])
+  const timeActive = hasActiveTimeFilter(timeFilter)
+  const setRange = (clock: 'created' | 'active', edge: 'from' | 'to', value: string) => {
+    setTimeFilter(prev => ({ ...prev, [clock]: { ...prev[clock], [edge]: value } }))
+  }
+
   const manageGroups = useMemo<{ cwd: string; items: HostSessionItem[] }[]>(() => {
     if (sessions === null) return []
     const byCwd = new Map<string, HostSessionItem[]>()
-    const filter = { domain, workspaceFilter, favoriteIds: favorites, showFavorites, favoritesOnly }
+    const filter = { domain, workspaceFilter, favoriteIds: favorites, showFavorites, favoritesOnly, timeRanges }
     for (const item of sessions) {
       if (!isSessionVisible(item, filter)) continue
       const list = byCwd.get(item.cwd)
@@ -251,13 +261,13 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
     return [...byCwd.entries()]
       .sort((a, b) => (a[0] === '' ? 1 : 0) - (b[0] === '' ? 1 : 0) || a[0].localeCompare(b[0]))
       .map(([cwd, items]) => ({ cwd, items: sortPinnedFirst(items, pinnedIds) }))
-  }, [sessions, domain, favoritesOnly, favorites, showFavorites, workspaceFilter, pinnedIds])
+  }, [sessions, domain, favoritesOnly, favorites, showFavorites, workspaceFilter, pinnedIds, timeRanges])
 
   /** workspace chip 数据:全部/各 workspace 计数,按计数降序,未分组最后。 */
   const workspaceChips = useMemo<{ cwd: string; label: string; count: number }[]>(() => {
     if (sessions === null) return []
     const counts = new Map<string, number>()
-    const filter = { domain, workspaceFilter: '', favoriteIds: favorites, showFavorites, favoritesOnly }
+    const filter = { domain, workspaceFilter: '', favoriteIds: favorites, showFavorites, favoritesOnly, timeRanges }
     for (const item of sessions) {
       if (!isSessionVisible(item, filter)) continue
       counts.set(item.cwd, (counts.get(item.cwd) ?? 0) + 1)
@@ -269,7 +279,7 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
         count,
         label: cwd === '' ? translate(t, 'manage.group.nocwd') : (cwd.split(/[\/]/).pop() ?? cwd),
       }))
-  }, [sessions, domain, favoritesOnly, favorites, showFavorites, t])
+  }, [sessions, domain, favoritesOnly, favorites, showFavorites, t, timeRanges])
 
   /** chip 折叠:默认最多 8 个,超出折叠进「还有 N 个」。 */
   const visibleChips = useMemo(() => {
@@ -656,13 +666,6 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
   if (sessions === null) {
     return createElement('div', { className: 'dmss_status' }, translate(t, 'panel.loadingSessions'))
   }
-  if (visibleRows.length === 0 && (workspaceFilter !== '' || textFilter.trim() !== '' || domain !== 'all' || favoritesOnly || !showFavorites)) {
-    return createElement('div', { className: 'dmss_empty' }, translate(t, 'panel.noMatch'))
-  }
-  if (visibleRows.length === 0) {
-    return createElement('div', { className: 'dmss_empty' }, translate(t, 'panel.noSessions'))
-  }
-
   const children: ReactElement[] = [
     createElement('input', {
       key: 'search',
@@ -681,7 +684,7 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
         className: `dmss_chip${workspaceFilter === '' ? ' dmss_chipActive' : ''}`,
         'aria-pressed': workspaceFilter === '',
         onClick: () => { setWorkspaceFilter('') },
-      }, `${translate(t, 'domain.all')} (${sessions?.length ?? 0})`),
+      }, `${translate(t, 'domain.all')} (${workspaceChips.reduce((s, c) => s + c.count, 0)})`),
       ...visibleChips.chips.map(chip => createElement('button', {
         key: chip.cwd === '' ? '(nocwd)' : chip.cwd,
         type: 'button',
@@ -739,6 +742,18 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
         createElement('span', null, translate(t, 'filter.showFavorites')),
       ]),
     ]),
+    createElement('div', { key: 'timeChips', className: 'dmss_chips', role: 'group', 'aria-label': translate(t, 'time.label') }, [
+      createElement('span', { key: 'label', style: { flex: 'none', fontSize: '12px', color: 'var(--dsw-alias-label-caption)' } }, translate(t, 'time.label')),
+      createElement('span', { key: 'createdLabel', className: 'dmss_timeLabel' }, translate(t, 'time.created')),
+      createElement('input', { key: 'createdFrom', type: 'date', className: 'dmss_date', value: timeFilter.created.from, title: translate(t, 'time.created.from'), 'aria-label': translate(t, 'time.created.from'), onChange: (e: { target: { value: string } }) => { setRange('created', 'from', e.target.value) } }),
+      createElement('span', { key: 'sep1', className: 'dmss_timeSep' }, '–'),
+      createElement('input', { key: 'createdTo', type: 'date', className: 'dmss_date', value: timeFilter.created.to, title: translate(t, 'time.created.to'), 'aria-label': translate(t, 'time.created.to'), onChange: (e: { target: { value: string } }) => { setRange('created', 'to', e.target.value) } }),
+      createElement('span', { key: 'activeLabel', className: 'dmss_timeLabel' }, translate(t, 'time.active')),
+      createElement('input', { key: 'activeFrom', type: 'date', className: 'dmss_date', value: timeFilter.active.from, title: translate(t, 'time.active.from'), 'aria-label': translate(t, 'time.active.from'), onChange: (e: { target: { value: string } }) => { setRange('active', 'from', e.target.value) } }),
+      createElement('span', { key: 'sep2', className: 'dmss_timeSep' }, '–'),
+      createElement('input', { key: 'activeTo', type: 'date', className: 'dmss_date', value: timeFilter.active.to, title: translate(t, 'time.active.to'), 'aria-label': translate(t, 'time.active.to'), onChange: (e: { target: { value: string } }) => { setRange('active', 'to', e.target.value) } }),
+      timeActive && createElement('button', { key: 'clearTime', type: 'button', className: 'dmss_chip', onClick: () => { setTimeFilter(EMPTY_TIME_FILTER) } }, translate(t, 'time.clear')),
+    ]),
     createElement('div', { key: 'hint', className: 'dmss_manageHint' }, [
       translate(t, 'manage.hint'),
       createElement('span', { key: 'sep', style: { display: 'block', marginTop: '2px' } }, translate(t, 'manage.restartHint')),
@@ -761,6 +776,10 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
       className: `dmss_toast${toast.ok ? ' dmss_toastOk' : ' dmss_toastErr'}`,
       role: 'status',
     }, toast.text)]),
+    ...(visibleRows.length === 0 ? [createElement('div', { key: 'empty', className: 'dmss_empty' },
+      (workspaceFilter !== '' || textFilter.trim() !== '' || domain !== 'all' || favoritesOnly || !showFavorites || timeActive)
+        ? translate(t, 'panel.noMatch')
+        : translate(t, 'panel.noSessions'))] : []),
     createElement('div', { key: 'groups', className: 'dmss_manageList' },
       ...manageGroups.map(group => createElement('div', { key: group.cwd === '' ? '(nocwd)' : group.cwd, className: 'dmss_group' }, [
         createElement('div', {
@@ -853,7 +872,7 @@ export function ManageConsole({ t, open, deferOpen = false, services, columns }:
                 })
               : createElement('span', { key: 'x', className: 'dmss_titleText' }, rowTitle(item)),
             item.archived === true && createElement('span', { key: 'arch', className: 'dmss_tagArch' }, translate(t, 'tag.archived')),
-            createElement('span', { key: 'tag', className: 'dmss_tag' }, fmtTime(item.updatedAt)),
+            createElement('span', { key: 'tag', className: 'dmss_tag', title: `${translate(t, 'time.created')}: ${fmtFull(item.createdAt ?? item.updatedAt)} · ${translate(t, 'time.active')}: ${fmtFull(item.lastActiveAt)}` }, fmtTime(item.lastActiveAt || (item.createdAt ?? item.updatedAt))),
           ]),
           // 元信息行：短 id + 悬浮全 id + 复制按钮
           createElement('span', { key: 'meta', className: 'dmss_meta' }, [
@@ -990,5 +1009,17 @@ function fmtTime(ms: number): string {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`
   } catch {
     return ''
+  }
+}
+
+/** Format an epoch-ms timestamp as YYYY-MM-DD HH:mm; 0/non-number → '—'. */
+function fmtFull(ms: number | undefined): string {
+  if (!ms || typeof ms !== 'number') return '—'
+  try {
+    const d = new Date(ms)
+    const pad = (n: number): string => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  } catch {
+    return '—'
   }
 }

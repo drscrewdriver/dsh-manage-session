@@ -33,6 +33,7 @@
     "url": "git+https://github.com/drscrewdriver/dsh-manage-session.git"
   },
   "type": "module",
+  "icon": "icon.svg",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "exports": {
@@ -70,7 +71,7 @@
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run && node scripts/check-bdd-anchors.mjs",
     "session-purge": "node scripts/session-purge.mjs",
-    "test:client": "node tests/client-store.test.mjs && node --import tsx tests/client-locales.test.mjs && node --import tsx tests/client-open-session.test.mjs && node --import tsx tests/client-sse.test.mjs && node --import tsx tests/client-filter.test.mjs && node --import tsx tests/client-session-actions.test.mjs && node --import tsx tests/client-open-in-app.test.mjs && node --import tsx tests/client-favorite-filter.test.mjs && node --import tsx tests/client-batch-favorite.test.mjs",
+    "test:client": "node tests/client-store.test.mjs && node --import tsx tests/client-locales.test.mjs && node --import tsx tests/client-open-session.test.mjs && node --import tsx tests/client-sse.test.mjs && node --import tsx tests/client-filter.test.mjs && node --import tsx tests/client-session-actions.test.mjs && node --import tsx tests/client-open-in-app.test.mjs && node --import tsx tests/client-favorite-filter.test.mjs && node --import tsx tests/client-batch-favorite.test.mjs && node --import tsx tests/time-filter.test.mjs",
     "test:release": "node scripts/check-release.mjs",
     "check:version": "node scripts/star-version.mjs --check",
     "prebuild": "node scripts/star-version.mjs",
@@ -102,6 +103,7 @@
     "README.ru.md",
     "cordis.patch.yml",
     "dsh.plugin.json",
+    "icon.svg",
     "lib",
     "locale",
     "screenshots.json",

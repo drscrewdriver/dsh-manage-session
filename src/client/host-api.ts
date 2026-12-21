@@ -103,7 +103,7 @@ export interface HistoryPurgeResponse {
 
 /** 一个 gate 的结果（与 host 侧 GateResult 对齐）。 */
 export interface HealthGate {
-  id: 'generation' | 'log-integrity' | 'projection-cache' | 'lossless-json' | 'cold-read' | 'source-kind'
+  id: 'generation' | 'log-integrity' | 'compaction-span' | 'projection-cache' | 'lossless-json' | 'cold-read' | 'source-kind'
   level: 'ok' | 'warn' | 'fail' | 'skipped'
   evidence: string
   attribution?: { projection?: string; package?: string; field?: string }
@@ -181,6 +181,29 @@ export interface SourceMigrateResponse {
   ok: boolean
   outcome?: { ok: boolean; path: string; backup?: string; changedRows?: number; byPlugin?: Record<string, number>; error?: string }
   /** 转换后的最新体检报告（无论成败都给出，便于面板对照）。 */
+  after?: HealthReport
+  error?: string
+}
+
+/**
+ * compaction 区间改写（session-health-compaction-repair）响应。
+ *
+ * `outcome.repaired` 是改写的记录条数，`outcome.backup` 是改写前的完整副本；
+ * `verify` 是改写后重新解码复验的结论（`failed` 时已自动回滚）。
+ */
+export interface CompactionRepairResponse {
+  ok: boolean
+  outcome?: {
+    ok: boolean
+    path: string
+    backup?: string
+    repaired?: number
+    entries?: { seq: number; type: string; from: string; to: string }[]
+    unrepairable?: { seq: number; why: string }[]
+    verify?: 'ok' | 'failed'
+    error?: string
+  }
+  /** 改写后的最新体检报告（无论成败都给出，便于面板对照）。 */
   after?: HealthReport
   error?: string
 }
@@ -351,7 +374,12 @@ export interface HostSessionItem {
   sessionId: string
   title: string
   cwd: string
+  /** 历史字段：仍等于创建时刻（= header.createdAt），不改名不改语义。 */
   updatedAt: number
+  /** 会话创建时刻 epoch ms（可选；旧宿主缺省 → 客户端回退 updatedAt）。 */
+  createdAt?: number
+  /** 最后活跃时刻 epoch ms（可选；缺省=未知，时间筛选有界时不命中）。 */
+  lastActiveAt?: number
   /** 归档标记（合表语义）：缺省字段按「活跃」对待。 */
   archived?: boolean
   /**

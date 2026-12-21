@@ -59,3 +59,58 @@ test('countFavorites 只数收藏', () => {
   assert.equal(countFavorites(['a', 'b', 'c'], new Set(['b', 'c'])), 2)
   assert.equal(countFavorites([], new Set(['b'])), 0)
 })
+
+// ---- task_8：时间区间与归档域/收藏/workspace 的 AND 串联 ----
+const { resolveTimeRanges } = await import('../src/client/time-filter.ts')
+
+const localMidnight = (y, m, d) => new Date(y, m - 1, d).getTime()
+
+// 创建与最后活跃都限定在 2026-03 的有界区间
+const timeRanges = resolveTimeRanges({
+  created: { from: '2026-03-01', to: '2026-03-31' },
+  active: { from: '2026-03-01', to: '2026-03-31' },
+})
+const inTime = { createdAt: localMidnight(2026, 3, 15), lastActiveAt: localMidnight(2026, 3, 15) }
+const outTime = { createdAt: localMidnight(2026, 5, 15), lastActiveAt: localMidnight(2026, 5, 15) }
+
+test('时间 ∩ 归档域 ∩ 收藏 ∩ workspace 全 AND', () => {
+  const f = { ...base, timeRanges }
+  // 时间命中 + 域命中 + 收藏命中 + workspace 命中 → 可见
+  assert.equal(isSessionVisible(row('a', { ...inTime, archived: true }), { ...f, domain: 'archived', favoriteIds: new Set(['a']) }), true)
+  // 时间命中但域不符 → 不可见
+  assert.equal(isSessionVisible(row('a', { ...inTime, archived: false }), { ...f, domain: 'archived' }), false)
+  // 时间不命中但其它全符 → 不可见
+  assert.equal(isSessionVisible(row('a', { ...outTime, archived: true }), { ...f, domain: 'archived', favoriteIds: new Set(['a']) }), false)
+  // 时间命中但 workspace 不符 → 不可见（需显式设 workspaceFilter 才触发该闸）
+  assert.equal(isSessionVisible(row('a', { ...inTime, cwd: 'E:/other' }), { ...f, workspaceFilter: 'E:/ws' }), false)
+  // workspace 相符 → 可见
+  assert.equal(isSessionVisible(row('a', inTime), { ...f, workspaceFilter: 'E:/ws' }), true)
+})
+
+test('只有时间命中但被收藏排除 → 不可见；反之亦然', () => {
+  const f = { ...base, timeRanges, favoritesOnly: true, favoriteIds: new Set(['fav']) }
+  // 时间命中但非收藏 → 不可见
+  assert.equal(isSessionVisible(row('plain', inTime), f), false)
+  // 收藏但时间不命中 → 不可见
+  assert.equal(isSessionVisible(row('fav', outTime), f), false)
+  // 收藏且时间命中 → 可见
+  assert.equal(isSessionVisible(row('fav', inTime), f), true)
+})
+
+test('有界时间区间排除未知时钟行', () => {
+  const f = { ...base, timeRanges }
+  // 行无 createdAt/lastActiveAt（未知）→ 有界排除
+  assert.equal(isSessionVisible(row('a'), f), false)
+})
+
+test('不传 timeRanges 时旧结果逐项相同', () => {
+  const rows = [row('a'), row('b', { archived: true }), row('c', { cwd: 'E:/other' })]
+  for (const domain of ['all', 'active', 'archived']) {
+    const f = { ...base, domain }
+    for (const r of rows) {
+      // timeRanges 缺省 = 旧行为（逐项相同）
+      assert.equal(isSessionVisible(r, f), isSessionVisible(r, { ...f, timeRanges: undefined }))
+    }
+  }
+})
+

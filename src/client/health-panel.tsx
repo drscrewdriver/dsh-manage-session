@@ -1,5 +1,5 @@
 /**
- * 体检面板：体检（五门）→ 处方（命令清单）→ 出院（可逆处置 + before/after 对照）。
+ * 体检面板：体检（多门）→ 处方（命令清单）→ 出院（可逆处置 + before/after 对照）。
  *
  * 三态流转完全由 host 侧报告驱动，客户端只做展示与触发；重型动作都在 host，
  * 渲染周期内不发同步重活。
@@ -7,6 +7,7 @@
 import { createElement, useEffect, useState, type ReactElement } from 'react'
 import {
   callHostAny,
+  type CompactionRepairResponse,
   type HealthGate,
   type HealthRepairResponse,
   type HealthReport,
@@ -22,6 +23,7 @@ export type PanelTranslate = (key: LocaleKey, params?: Record<string, unknown>) 
 const GATE_LABEL: Record<HealthGate['id'], LocaleKey> = {
   'generation': 'health.gate.generation',
   'log-integrity': 'health.gate.log-integrity',
+  'compaction-span': 'health.gate.compaction-span',
   'projection-cache': 'health.gate.projection-cache',
   'lossless-json': 'health.gate.lossless-json',
   'cold-read': 'health.gate.cold-read',
@@ -70,6 +72,9 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
   const [migrating, setMigrating] = useState(false)
   /** 署名转换结果提示（一次性；点击转换或返回列表时清除）。 */
   const [migrateNote, setMigrateNote] = useState<string | null>(null)
+  const [spanRepairing, setSpanRepairing] = useState(false)
+  /** compaction 区间改写结果提示（一次性；同上）。 */
+  const [spanNote, setSpanNote] = useState<string | null>(null)
   const [discharge, setDischarge] = useState<HealthRepairResponse | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   /** 分批扫描进度：done = 已访问会话数，total = 语料总数（0 表示尚未拿到分母）。 */
@@ -258,6 +263,33 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
       .finally(() => setMigrating(false))
   }
 
+  // compaction 区间改写：只在 compaction-span 门报 fail/warn（区间记录不等于事件当时
+  // 的 surface 片段，宿主会拒绝加载该会话）时出现。它**会改写会话日志**——所以
+  // 提示必须同时给出改了几条与备份路径，让用户能自行回退。
+  const runSpanRepair = (sessionId: string): void => {
+    setSpanRepairing(true)
+    setError(null)
+    setSpanNote(null)
+    void callHostAny<CompactionRepairResponse>('session-health-compaction-repair', { sessionId }, 120_000)
+      .then((res) => {
+        if (res.after !== undefined) {
+          setDetail({ ok: true, report: res.after, prescriptions: detail?.prescriptions ?? [] })
+          reconcileRow(res.after)
+        }
+        const repaired = res.outcome?.repaired ?? 0
+        if (res.ok === true && repaired > 0) {
+          // 改写日志后宿主内存态与投影缓存仍是修复前快照：必须重启才生效。
+          setSpanNote(`${translate(t, 'health.compactionRepaired', { n: repaired, backup: res.outcome?.backup ?? '' })} ${translate(t, 'health.compactionRestart')}`)
+        } else if (res.ok === true) {
+          setSpanNote(translate(t, 'health.compactionRepairNone'))
+        } else {
+          setSpanNote(translate(t, 'health.compactionRepairFail', { error: res.outcome?.error ?? res.error ?? '未知原因' }))
+        }
+      })
+      .catch((err: unknown) => setError(String(err instanceof Error ? err.message : err)))
+      .finally(() => setSpanRepairing(false))
+  }
+
   const report = detail?.report ?? discharge?.after
   const lines: (ReactElement | null)[] = []
 
@@ -399,6 +431,28 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
         migrateNote !== null && createElement('span', { key: 'note', className: 'dms_status' }, migrateNote),
       ]))
     }
+    // compaction 区间改写按钮：只在 compaction-span 门报 fail/warn 时出现。
+    // 这是第二处「会改会话日志」的显式入口——先备份、只动两个区间字段、改后复验，
+    // 所以按钮文案写明「修复区间」而不是笼统的「修复」。
+    if (report.gates.some(gate => gate.id === 'compaction-span' && (gate.level === 'fail' || gate.level === 'warn'))) {
+      lines.push(createElement('div', { key: 'spanRepair', className: 'dms_phaseRow' }, [
+        createElement('button', {
+          key: 's',
+          type: 'button',
+          className: 'dms_actBtn',
+          disabled: spanRepairing,
+          onClick: () => { runSpanRepair(report.sessionId) },
+        }, [
+          spanRepairing ? createElement('span', { key: 'sp', className: 'dms_spinner', 'aria-hidden': 'true' }) : null,
+          createElement('span', { key: 'tx' }, spanRepairing
+            ? translate(t, 'health.compactionRepairing')
+            : translate(t, 'health.compactionRepair')),
+        ]),
+        spanNote !== null && createElement('span', { key: 'note', className: 'dms_status' }, spanNote),
+        // 检测到区间错位时宿主无法加载该会话；提示用户处置并告知修复后需重启。
+        createElement('span', { key: 'hint', className: 'dms_status' }, translate(t, 'health.compactionRestart')),
+      ]))
+    }
     const prescriptions = detail?.prescriptions ?? discharge?.prescriptions ?? []
     if (prescriptions.length > 0) {
       lines.push(createElement('div', { key: 'cmds', className: 'dms_cmdBlock' }, [
@@ -449,4 +503,5 @@ export const HEALTH_METHOD_NAMES = [
   'session-health-scan',
   'session-health-session',
   'session-health-repair',
+  'session-health-compaction-repair',
 ] as const

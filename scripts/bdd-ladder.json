@@ -5,8 +5,8 @@
   "package": "dsh-manage-session",
   "baseVersion": "2.1.9",
   "from": "2.1.10",
-  "to": "2.1.66",
-  "totalSlices": 56,
+  "to": "2.1.71",
+  "totalSlices": 60,
   "versionFiles": [
     "package.json",
     "dsh.plugin.json",
@@ -696,6 +696,54 @@
         "rc": false,
         "release": false
       }
+    },
+    {
+      "index": 57,
+      "src": "src/client/time-filter.ts",
+      "mirror": "bdd/client/time-filter.feature",
+      "version": "2.1.67",
+      "rcVersion": "2.1.67-rc.1",
+      "type": "B",
+      "published": {
+        "rc": false,
+        "release": false
+      }
+    },
+    {
+      "index": 58,
+      "src": "src/host/catalog/activity-source.ts",
+      "mirror": "bdd/host/catalog/activity-source.feature",
+      "version": "2.1.68",
+      "rcVersion": "2.1.68-rc.1",
+      "type": "B",
+      "published": {
+        "rc": false,
+        "release": false
+      }
+    },
+    {
+      "index": 59,
+      "src": "src/host/health/log-rewrite.ts",
+      "mirror": "bdd/host/health/log-rewrite.feature",
+      "version": "2.1.70",
+      "rcVersion": "2.1.70-rc.1",
+      "type": "B",
+      "published": {
+        "rc": false,
+        "release": false
+      }
+    },
+    {
+      "index": 60,
+      "src": "src/host/health/compaction-span.ts",
+      "mirror": "bdd/host/health/compaction-span.feature",
+      "version": "2.1.71",
+      "rcVersion": "2.1.71-rc.1",
+      "type": "B",
+      "published": {
+        "rc": false,
+        "release": false
+      }
     }
   ],
   "versionMentions": [
@@ -712,6 +760,7 @@
     "README.ru.md"
   ],
   "skippedVersions": [
-    "2.1.62"
+    "2.1.62",
+    "2.1.69"
   ]
 }

@@ -68,7 +68,9 @@ import { decodeSessionLogFile } from './host/health/decode.ts'
 import { assessRepair, prescribe, quarantineProjectionCache } from './host/health/repair.ts'
 import { countCorpus, findSession, findSessionLog, scanSessions } from './host/health/scan.ts'
 import { gateSourceKind, migrateSessionSourceKind, readSourceKindFacts } from './host/health/source-kind.ts'
+import { gateCompactionSpan, readCompactionSpanFacts, repairCompactionSpan } from './host/health/compaction-span.ts'
 import { TitleMemo, resolveTitlesFromProjections, type CatalogCtxFace, type CatalogTitleRecord } from './host/catalog/title-source.ts'
+import { resolveLastPromptAt } from './host/catalog/activity-source.ts'
 import { streamCatalogTitles, type CatalogTitleEvent } from './host/catalog/stream.ts'
 import {
   appendMoveLedger,
@@ -90,6 +92,7 @@ export { listHistory, pruneHistory, archiveHistory } from './host/history/archiv
 export { purgeHistory, locateSessionUsage, indexSessionDirs, isSafeChild, dirSize, sessionsRootFor, projCacheRootFor, isSourceMigrateBackupName, backupFilesIn } from './host/history/purge.ts'
 export { buildSessionReport, gateColdRead, gateGeneration, gateLogIntegrity, gateLosslessJson, gateProjectionCache, readProjectionCache, readTailFacts } from './host/health/gates.ts'
 export { gateSourceKind, migrateSessionSourceKind, migrateLegacySource, readSourceKindFacts, SOURCE_MIGRATE_BACKUP_SUFFIX, V4_HOST_MIN } from './host/health/source-kind.ts'
+export { gateCompactionSpan, readCompactionSpanFacts, repairCompactionSpan, COMPACTION_SPAN_BACKUP_SUFFIX } from './host/health/compaction-span.ts'
 export { firstLosslessViolation, isLossless } from './host/health/lossless.ts'
 export { decodeSessionLogBytes, decodeSessionLogFile, scanZstdFrames } from './host/health/decode.ts'
 export {
@@ -358,6 +361,7 @@ export const HEALTH_METHODS = [
   'session-health-session',
   'session-health-repair',
   'session-health-source-migrate',
+  'session-health-compaction-repair',
 ] as const
 
 /** 依据开关判定某方法是否启用。 */
@@ -402,6 +406,8 @@ interface SwitchSessionRecord {
  */
 interface SwitchSessionQuery {
   listSessions(signal?: AbortSignal): Promise<readonly SwitchSessionRecord[]>
+  /** 宿主 SessionQueryEngine 公开方法（结构镜像）；老宿主可能缺席。 */
+  getListMetadata?(session: unknown): { lastPromptAt?: number | null } | undefined
 }
 
 /**
@@ -418,6 +424,10 @@ export interface CatalogItem {
   title: string
   cwd: string
   updatedAt: number
+  /** 会话创建时刻 epoch ms（= header.createdAt；旧宿主缺省 0）。 */
+  createdAt: number
+  /** max(createdAt, lastPromptAt)；未知时 = createdAt。 */
+  lastActiveAt: number
   archived: boolean
   /**
    * 标题来源：`live`（活跃会话实时投影）/ `cache`（checkpoint 快照）/
@@ -496,11 +506,15 @@ async function buildCatalog(runtime: StewardRuntime): Promise<{ ok: true; built:
       const sessionId = record.header.id
       seen.add(sessionId)
       const known = settled.get(sessionId)
+      const createdAt = record.header.createdAt ?? 0
+      const promptAt = resolveLastPromptAt(runtime.ctx ?? NO_SERVICE_CTX, sessionQuery, { id: sessionId, header: record.header }, runtime.dshHome)
       return {
         sessionId,
         title: known?.title ?? '',
         cwd: record.header.cwd ?? '',
         updatedAt: record.header.createdAt,
+        createdAt,
+        lastActiveAt: Math.max(createdAt, promptAt ?? 0),
         archived: archivedIds.has(sessionId),
         titleSource: known?.source ?? 'pending',
       }
@@ -511,7 +525,7 @@ async function buildCatalog(runtime: StewardRuntime): Promise<{ ok: true; built:
       if (seen.has(sessionId)) continue
       // 记账里的残留 id 同样受墓碑约束（老格式墓碑没有身份，保守隐藏）。
       if (hiddenByTombstone(runtime, { id: sessionId })) continue
-      items.push({ sessionId, title: '', cwd: '', updatedAt: 0, archived: true, titleSource: 'none' })
+      items.push({ sessionId, title: '', cwd: '', updatedAt: 0, createdAt: 0, lastActiveAt: 0, archived: true, titleSource: 'none' })
     }
     const pending = resolved.pending
     return { ok: true, built: { items, pending: [...pending] } }
@@ -1595,6 +1609,35 @@ export async function handleMethod(
     runtime.cache?.patch(after)
     runtime.log(
       `source-kind migrate ${sessionId}: ok=${outcome.ok} changed=${outcome.changedRows ?? 0}` +
+        (outcome.error === undefined ? '' : ` error=${outcome.error}`),
+    )
+    return { ok: outcome.ok, outcome, after, report: after, error: outcome.error }
+  }
+
+  // session-health-compaction-repair：把 `compaction/prune|summary` 的 shadowedRange /
+  // shadowedSeqs 改写成「事件当时真实的 surface 片段」。这是「禁止改写会话日志」
+  // 红线的第二个显式例外（第一个是上面的署名转换），规则同源：只动两个区间字段、
+  // 先整文件备份、改后重新解码复验、复验不过立即回滚，v3 及更早版本线拒绝执行。
+  // 动机：宿主 `assertReleasedV4Relationships` 要求这两个字段逐字等于当时的
+  // surface 片段，不满足则整份会话**无法加载**（历史面板「历史加载失败」）。
+  if (method === 'session-health-compaction-repair') {
+    if (session.logPath === undefined) {
+      return { ok: false, error: '会话尚未发布当前代日志，无从改写（先用会话代次工具发布）' }
+    }
+    const log = decodeSessionLogFile(session.logPath)
+    const outcome = repairCompactionSpan(sessionId, session.logPath, log, runtime.dshHome)
+    // 无论成败都重出报告：成功时 compaction-span 门应转 ok，失败时如实保留原判。
+    const after = buildSessionReport({
+      sessionId,
+      dshHome: runtime.dshHome,
+      logPath: session.logPath,
+      generations: session.generations,
+      ...(projectionState === undefined ? {} : { projectionState }),
+      attribute: runtime.attribute,
+    })
+    runtime.cache?.patch(after)
+    runtime.log(
+      `compaction-span repair ${sessionId}: ok=${outcome.ok} repaired=${outcome.repaired ?? 0}` +
         (outcome.error === undefined ? '' : ` error=${outcome.error}`),
     )
     return { ok: outcome.ok, outcome, after, report: after, error: outcome.error }

@@ -5,6 +5,7 @@
  * → favoritesOnly（只看收藏）→ workspaceFilter。manageGroups 与 workspaceChips
  * 共用同一判定，避免列表与计数漂移。
  */
+import { matchesTimeRanges, type TimeRanges } from './time-filter.ts'
 
 /** 收藏可见性过滤状态。 */
 export interface FavoriteFilterState {
@@ -17,6 +18,8 @@ export interface FilterInput extends FavoriteFilterState {
   domain: 'all' | 'active' | 'archived'
   workspaceFilter: string
   favoriteIds: ReadonlySet<string>
+  /** 时间区间（缺省=不做时间过滤）。 */
+  timeRanges?: TimeRanges
 }
 
 /** 行可见性所需的最小字段。 */
@@ -24,6 +27,11 @@ export interface FilterableFavoriteSession {
   sessionId: string
   archived?: boolean
   cwd: string
+  /** 会话创建时刻（旧宿主回退 updatedAt）。 */
+  createdAt?: number
+  updatedAt?: number
+  /** 最后活跃时刻（缺失=未知）。 */
+  lastActiveAt?: number
 }
 
 /**
@@ -39,6 +47,7 @@ export function isSessionVisible(item: FilterableFavoriteSession, f: FilterInput
   if (!f.showFavorites && favorite) return false
   if (f.favoritesOnly && !favorite) return false
   if (f.workspaceFilter !== '' && item.cwd !== f.workspaceFilter) return false
+  if (f.timeRanges !== undefined && !matchesTimeRanges(item, f.timeRanges)) return false
   return true
 }
 

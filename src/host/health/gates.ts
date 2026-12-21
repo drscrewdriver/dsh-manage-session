@@ -17,6 +17,7 @@ import {
 } from './generation.ts'
 import { firstLosslessViolation, type LosslessViolation } from './lossless.ts'
 import { gateSourceKind, readSourceKindFacts } from './source-kind.ts'
+import { gateCompactionSpan, readCompactionSpanFacts } from './compaction-span.ts'
 
 /**
  * gate 严重级。
@@ -46,7 +47,7 @@ export interface GateAttribution {
 
 /** 一个 gate 的结果。 */
 export interface GateResult {
-  id: 'generation' | 'log-integrity' | 'projection-cache' | 'lossless-json' | 'cold-read' | 'source-kind'
+  id: 'generation' | 'log-integrity' | 'projection-cache' | 'lossless-json' | 'cold-read' | 'source-kind' | 'compaction-span'
   level: GateLevel
   evidence: string
   attribution?: GateAttribution
@@ -414,6 +415,9 @@ export function buildSessionReport(context: GateContext): SessionHealthReport {
     gates.push({ id: 'log-integrity', level: 'fail', evidence: '未提供日志读取结果或日志路径' })
   } else {
     gates.push(gateLogIntegrity(log))
+    // compaction 区间门紧跟日志完整性：前者断言「能不能读出来」，后者断言
+    // 「读出来的区间记录宿主认不认」——宿主拒收时整份会话打不开（历史加载失败）。
+    gates.push(gateCompactionSpan(readCompactionSpanFacts(log)))
     const tail = readTailFacts(log)
     gates.push(gateProjectionCache(readProjectionCache(context.sessionId, tail.lastSeq, context.dshHome)))
     gates.push(gateLosslessJson(context.projectionState, context.attribute))

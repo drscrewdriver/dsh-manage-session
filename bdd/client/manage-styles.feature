@@ -1,7 +1,7 @@
 # @bdd-source: src/client/manage-styles.ts
 # @bdd-anchor: MANAGE_CSS
 # @bdd-anchor: injectManageStyles
-# @bdd-hash: dec849ff7ae3
+# @bdd-hash: 3294affc6f83
 
 Feature: client/manage-styles
   作为本仓维护者

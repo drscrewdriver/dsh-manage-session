@@ -5,7 +5,7 @@
 # @bdd-anchor: prescribe
 # @bdd-anchor: describeHome
 # @bdd-anchor: RepairVerdict
-# @bdd-hash: e5d8601d0924
+# @bdd-hash: fbba035f825c
 
 Feature: host/health/repair
   作为本仓维护者

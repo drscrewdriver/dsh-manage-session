@@ -41,6 +41,10 @@ const PROBES = [
   { file: 'lib/index.js', needle: 'accounting-unrecoverable', why: '记账失败且回滚失败的三档 code' },
   { file: 'lib/index.js', needle: 'transferAccounting', why: '记账同步入口' },
   { file: 'lib/client.js', needle: 'move.restartNeeded', why: '兜底路径的重启提示' },
+  // 2.1.70/2.1.71：compaction 区间门与区间改写（宿主拒收 shadowedSeqs 错位时会话打不开）。
+  { file: 'lib/index.js', needle: 'session-health-compaction-repair', why: 'host 区间改写方法' },
+  { file: 'lib/index.js', needle: '.pre-compactionspan-', why: '区间改写前的备份后缀' },
+  { file: 'lib/client.js', needle: 'health.compactionRepair', why: '面板上的区间修复入口' },
 ]
 
 const args = new Set(process.argv.slice(2))

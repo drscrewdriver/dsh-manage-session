@@ -142,6 +142,25 @@ export function prescribe(report: SessionHealthReport, dshHome?: string): string
     lines.push('# 会话仍处于 open step：请等待宿主结算（不要硬改日志），必要时重启宿主后重新体检')
   }
 
+  // compaction 区间门：宿主按「逐字等于当时 surface 片段」校验 shadowedSeqs，
+  // 不满足则整份会话无法加载。可修的部分有专门的显式处置入口（先备份、改后复验）。
+  const span = gate('compaction-span')
+  if (span?.level === 'fail' || span?.level === 'warn') {
+    const fixable = Array.isArray(span.detail?.['offenders']) ? (span.detail?.['offenders'] as unknown[]).length : 0
+    const unfixable = Array.isArray(span.detail?.['unrepairable']) ? (span.detail?.['unrepairable'] as unknown[]).length : 0
+    lines.push(`# compaction 区间异常：${span.evidence}`)
+    if (fixable > 0) {
+      lines.push('# 1) 面板里的「修复 compaction 区间」会先整文件备份，再只改 shadowedRange / shadowedSeqs，改后复验，不过即回滚')
+      lines.push(`#    POST /manage-session/api/session-health-compaction-repair {"sessionId":"${report.sessionId}"}`)
+    }
+    if (unfixable > 0) {
+      lines.push(`# 2) 其中 ${unfixable} 条不可改写（区间端点已不在当前 surface 上/字段缺失）：需人工核对原始日志，本插件不猜`)
+    }
+    if (span.level === 'warn') {
+      lines.push('# 3) 该会话格式代次早于 v4：v3→v4 迁移由宿主负责，迁移后再体检确认本门')
+    }
+  }
+
   if (lines.length === 0) {
     // 「无从判定」不是「全绿」：把 skipped 的门如实列出，避免用户以为都检查过了。
     const unjudged = report.gates.filter(entry => entry.level === 'skipped')
@@ -184,6 +203,10 @@ function residualNote(residual: { id: string }[]): string {
   if (residual.some(entry => entry.id === 'generation')) {
     return '其中 generation 来自会话目录的代次产物（暂存残留或当前代尚未发布），' +
       '本插件不改会话日志，需用会话代次工具处置。'
+  }
+  if (residual.some(entry => entry.id === 'compaction-span')) {
+    return '其中 compaction-span 来自会话日志里的区间记录（shadowedSeqs 不等于当时的 surface 片段）：' +
+      '常规处置只隔离投影缓存、动不了它，需走「修复 compaction 区间」入口（先备份、改后复验）。'
   }
   return '这类异常来自会话日志或宿主运行态，本插件不改会话日志，请等待宿主结算后重新体检。'
 }

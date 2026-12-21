@@ -2,7 +2,7 @@
 # @bdd-anchor: PanelTranslate
 # @bdd-anchor: HealthPanel
 # @bdd-anchor: HEALTH_METHOD_NAMES
-# @bdd-hash: 6a1cd1e4a364
+# @bdd-hash: 5303b57d7561
 
 Feature: client/health-panel
   作为本仓维护者

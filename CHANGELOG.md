@@ -1,5 +1,30 @@
 # Changelog / 变更日志
 
+## 2.1.71 (2026-12-21)
+
+### Added
+
+- **`compaction-span` 体检门（第 7 门）。** 宿主 `assertReleasedV4Relationships` 要求 `compaction/prune|summary` 的 `shadowedRange`+`shadowedSeqs` **逐字**等于事件当时「当前 surface」的那一段，不满足即整份会话加载失败（历史面板「历史加载失败：SessionFormatError shadowedSeqs do not name an exact current surface span」）。本门重放 surface 并逐条核对，识别两种坏形态：**漏**（区间里夹着记录中没有的可见节点）与**错位**（`shadowedRange.start` 已被更早的替换顶掉）。
+- **「修复 compaction 区间」处置（`session-health-compaction-repair`）。** 只改写这两个字段为事件当时的真实 surface 片段（漏的补齐、错位的按仍在 surface 上的记录节点收窄），其余行逐字节保留；执行前整文件备份 `*.pre-compactionspan-<ts>`，执行后**重新解码复验**，复验不过立即从备份回滚。红线闸：非 zstd、日志有问题清单、撕裂尾帧、v3 及更早代次、surface 折叠本身已坏、存在不可改写记录——任一命中即整份拒绝（不写半份）。
+- **面板入口与处方。** 仅在 `compaction-span` 门报 fail/warn 时出现「修复 compaction 区间」按钮，提示同时给出改写条数与备份路径；处方列出该处置的 HTTP 入口与不可改写条数。10 语文案补齐。
+- **判据口径修正（重要）。** v4 校验必须用宿主**已安装**事件类型集合；用 v3 发布集重放会把健康日志误判成坏（实测 125 份误报）。本门刻意与宿主一致（缺省 surfaceOp 视为 append），并用真实语料交叉核对。
+
+### Verified
+
+- 真实语料 911 份：本门与宿主校验器**0 误报 / 0 漏报**（宿主 8 份 compaction 类坏 = 本门 8 份，逐份比对）。
+- 8 份坏会话全部改写后经宿主 `restoreReleasedV4Artifact(…, KNOWN_SESSION_EVENT_TYPES)` 复验通过；改写前的副本均留在会话目录（`*.bak-<ts>`）。
+
+## 2.1.70 (2026-12-21)
+
+### Fixed
+
+- **署名转换写出宿主读不了的日志。** `migrateSessionSourceKind` 把 header 与事件一起压进**一帧**，而宿主读路径的 `assertZstdHeaderFrame` 要求首帧恰好只有 header 一行 `(indexOf(0x0A) === length-1)`，于是转换后的会话被判 `corrupt Zstandard session log: first frame is not exactly one header line`。现有测试用自有解码器读回，看不见这个问题。
+
+### Added
+
+- **共享日志改写底座 `host/health/log-rewrite.ts`。** 拆行 / 帧组装（header 独占首帧）/ 备份 + 临时文件 rename 原子落盘三件事只写一次，`source-kind` 与 `compaction-span` 共用。
+- **回归断言。** `tests/compaction-span.spec.ts` 断言改写后首帧仍是 header 独帧、行级差异恰好一行、备份字节等于改写前文件；署名转换路径同样加了首帧断言。
+
 ## 2.1.64 (2026-12-17)
 
 ### Fixed

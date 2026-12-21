@@ -10,18 +10,19 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { HEALTH_METHOD_NAMES, HealthPanel } from '../src/client/health-panel.tsx'
 
 describe('HEALTH_METHOD_NAMES', () => {
-  it('三条方法名全部以 session- 开头（走 host 的 session 命名空间）', () => {
-    expect(HEALTH_METHOD_NAMES).toHaveLength(3)
+  it('四条方法名全部以 session- 开头（走 host 的 session 命名空间）', () => {
+    expect(HEALTH_METHOD_NAMES).toHaveLength(4)
     expect(HEALTH_METHOD_NAMES.every(name => name.startsWith('session-'))).toBe(true)
   })
 
-  it('扫描 / 会话详情 / 处置三面各一条，且无重复', () => {
+  it('扫描 / 会话详情 / 处置 / 区间改写四面各一条，且无重复', () => {
     expect([...HEALTH_METHOD_NAMES]).toEqual([
       'session-health-scan',
       'session-health-session',
       'session-health-repair',
+      'session-health-compaction-repair',
     ])
-    expect(new Set(HEALTH_METHOD_NAMES).size).toBe(3)
+    expect(new Set(HEALTH_METHOD_NAMES).size).toBe(4)
   })
 })
 

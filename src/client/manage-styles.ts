@@ -50,6 +50,10 @@ export const MANAGE_CSS = `
 .dmss_chipActive{background:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary)}
 .dmss_search{height:24px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-primary);border-radius:8px;padding:0 8px;font-size:12px;line-height:22px}
 .dmss_search:focus{outline:none;border-color:var(--dsw-alias-state-business-primary)}
+.dmss_date{height:24px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-primary);border-radius:8px;padding:0 8px;font-size:12px;line-height:22px;flex:none}
+.dmss_date:focus{outline:none;border-color:var(--dsw-alias-state-business-primary)}
+.dmss_timeLabel{color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}
+.dmss_timeSep{color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}
 .dmss_status{color:var(--dsw-alias-label-tertiary);padding:10px 8px 8px;font-size:12px;line-height:18px}
 .dmss_empty{color:var(--dsw-alias-label-tertiary);padding:10px 8px 8px;font-size:12px;line-height:18px}
 .dmss_error{color:var(--dsw-alias-state-error-primary);padding:8px;font-size:12px;line-height:18px}

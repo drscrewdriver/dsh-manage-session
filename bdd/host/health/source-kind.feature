@@ -5,7 +5,7 @@
 # @bdd-anchor: SourceKindFacts
 # @bdd-anchor: eventMessageSlots
 # @bdd-anchor: isLegacyPluginSource
-# @bdd-hash: 5977c8ad4855
+# @bdd-hash: dd2248f51995
 
 Feature: host/health/source-kind
   作为本仓维护者

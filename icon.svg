@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="dmss-ico-bg" x1="3" y1="3" x2="33" y2="33" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#48BB78"/>
+      <stop offset="1" stop-color="#38A169"/>
+    </linearGradient>
+  </defs>
+  <rect width="36" height="36" rx="7.9" fill="url(#dmss-ico-bg)"/>
+  <g transform="translate(8 8) scale(1.25)" fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 4h12M2 8h12M2 12h7" stroke-width="1.75"/>
+    <path d="M11.2 11.2l1.5 1.5 2.6-3" stroke-width="1.6"/>
+  </g>
+</svg>

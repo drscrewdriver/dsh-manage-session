@@ -29,11 +29,8 @@
  * 日志完整性不合格（撕裂尾帧 / 解码失败 / seq 缺口）或代次不在 v4 线时**拒绝执行**。
  * 这三道闸缺一不可，否则就退化成「静默改历史数据」。
  */
-import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import zlib from 'node:zlib'
-import { join } from 'node:path'
-import { homedir } from 'node:os'
-import { scanZstdFrames, type SessionLogRead } from './decode.ts'
+import type { SessionLogRead } from './decode.ts'
+import { readZstdLogText, rewriteZstdLogLines, splitLogLines } from './log-rewrite.ts'
 import type { GateLevel } from './gates.ts'
 
 /** v4 线起点的宿主版本（会话格式 v4 引入 producer-owned source kind）。 */
@@ -309,13 +306,12 @@ export function migrateSessionSourceKind(
   }
 
   // 逐行重写：只重序列化发生变化的行，其余行保持原字节（避免无谓的全量格式漂移）。
-  let original: string
+  let lines: string[]
   try {
-    original = readPlaintext(logPath)
+    lines = splitLogLines(readZstdLogText(logPath))
   } catch (err) {
     return failure(`读取日志失败：${String(err instanceof Error ? err.message : err)}`)
   }
-  const lines = original.split('\n')
   let changedRows = 0
   const byPlugin: Record<string, number> = {}
   const skippedFirstParty: Record<string, number> = {}
@@ -373,39 +369,23 @@ export function migrateSessionSourceKind(
   }
 
   // 备份 → 原子落盘：先写临时文件再 rename，任何中断下原文件要么原样要么完整新态，
-  // 且备份副本始终存在可回退。
-  const backup = `${logPath}.pre-sourcemigrate-${now()}`
+  // 且备份副本始终存在可回退。帧布局走共享底座：**header 必须独占首帧**，否则
+  // 宿主读路径直接判 `first frame is not exactly one header line`（历史事故）。
   try {
-    copyFileSync(logPath, backup)
-    const compressed = zlib.zstdCompressSync(Buffer.from(rewritten.join('\n'), 'utf8'))
-    const tmp = `${logPath}.sourcemigrate-tmp`
-    writeFileSync(tmp, compressed)
-    renameSync(tmp, logPath)
+    const result = rewriteZstdLogLines(logPath, rewritten, SOURCE_MIGRATE_BACKUP_SUFFIX, now)
     return {
       ok: true,
       sessionId,
       path: logPath,
-      backup,
+      backup: result.backup,
       changedRows,
       byPlugin,
       ...(Object.keys(skippedFirstParty).length > 0 ? { skippedFirstParty } : {}),
       ...(unresolvedLegacy > 0 ? { unresolvedLegacy } : {}),
     }
   } catch (err) {
-    return failure(`转换落盘失败（原文件未动，备份${existsSync(backup) ? '已生成' : '未生成'}）：${String(err instanceof Error ? err.message : err)}`)
+    return failure(`转换落盘失败（原文件未动）：${String(err instanceof Error ? err.message : err)}`)
   }
-}
-
-/** 读出整份 zstd 日志的明文；失败时抛出（调用方拒绝改写并如实上报）。 */
-function readPlaintext(logPath: string): string {
-  const bytes = readFileSync(logPath)
-  const { frames, tornStart } = scanZstdFrames(bytes)
-  if (tornStart !== undefined) throw new Error('存在撕裂尾帧，拒绝改写')
-  const parts: Buffer[] = []
-  for (const frame of frames) {
-    parts.push(zlib.zstdDecompressSync(bytes.subarray(frame.start, frame.end)))
-  }
-  return Buffer.concat(parts).toString('utf8')
 }
 
 /** 备份文件的后缀约定（purge/清理工具可据此识别并一并处置）。 */

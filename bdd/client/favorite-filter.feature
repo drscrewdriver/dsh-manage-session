@@ -5,7 +5,7 @@
 # @bdd-anchor: isSessionVisible
 # @bdd-anchor: pruneHiddenFavorites
 # @bdd-anchor: visibleSelection
-# @bdd-hash: 8043dc170e79
+# @bdd-hash: 3115ed1c0a06
 
 Feature: client/favorite-filter
   作为本仓维护者
