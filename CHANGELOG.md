@@ -25,7 +25,7 @@
 - **共享日志改写底座 `host/health/log-rewrite.ts`。** 拆行 / 帧组装（header 独占首帧）/ 备份 + 临时文件 rename 原子落盘三件事只写一次，`source-kind` 与 `compaction-span` 共用。
 - **回归断言。** `tests/compaction-span.spec.ts` 断言改写后首帧仍是 header 独帧、行级差异恰好一行、备份字节等于改写前文件；署名转换路径同样加了首帧断言。
 
-## 2.1.70-rc.1 (2026-12-17)
+## 2.1.70 (2026-12-17)
 
 ### Fixed
 
