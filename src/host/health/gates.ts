@@ -403,14 +403,32 @@ export function gateColdRead(facts: TailFacts): GateResult {
   return { id: 'cold-read', level: 'ok', evidence: `最后一轮 completed 结束，会话可原地接续（末 seq ${facts.lastSeq}）`, detail }
 }
 
-/** 聚合全部 gate 结果为一份报告。 */
-export function buildSessionReport(context: GateContext): SessionHealthReport {
+/** 只依赖日志与代次事实的静态门结果（可在 worker 线程里算，回传的是小 JSON）。 */
+export interface SessionStaticPart {
+  sessionId: string
+  priority: SessionPriority
+  /** generation、log-integrity?、compaction-span?、cold-read?、source-kind?（尚未插入需宿主态的两门）。 */
+  gates: GateResult[]
+  /** 日志可读时的尾部事实（宿主侧 projection-cache 门需要 lastSeq）。 */
+  tail?: TailFacts
+  hasLog: boolean
+}
+
+/**
+ * 收集静态门：解码日志 + generation / log-integrity / compaction-span /
+ * cold-read / source-kind。不碰宿主热态，也不读投影缓存文件——纯 CPU 密集面，
+ * 适合放进 worker 线程；返回对象不含函数，可结构化克隆。
+ */
+export function collectSessionStatic(
+  context: Pick<GateContext, 'sessionId' | 'logPath' | 'log' | 'generations'>,
+): SessionStaticPart {
   const log = context.log ?? (context.logPath === undefined
     ? undefined
     : decodeSessionLogFile(context.logPath))
   const gates: GateResult[] = []
   // 代次门恒在首位：它断言的是「读的是哪一份产物」，是后面所有门的前提。
   gates.push(gateGeneration(context.generations, log))
+  let tail: TailFacts | undefined
   if (log === undefined) {
     gates.push({ id: 'log-integrity', level: 'fail', evidence: '未提供日志读取结果或日志路径' })
   } else {
@@ -418,24 +436,52 @@ export function buildSessionReport(context: GateContext): SessionHealthReport {
     // compaction 区间门紧跟日志完整性：前者断言「能不能读出来」，后者断言
     // 「读出来的区间记录宿主认不认」——宿主拒收时整份会话打不开（历史加载失败）。
     gates.push(gateCompactionSpan(readCompactionSpanFacts(log)))
-    const tail = readTailFacts(log)
-    gates.push(gateProjectionCache(readProjectionCache(context.sessionId, tail.lastSeq, context.dshHome)))
-    gates.push(gateLosslessJson(context.projectionState, context.attribute))
+    tail = readTailFacts(log)
     gates.push(gateColdRead(tail))
     // 署名格式门：v4 线要求 producer-owned source kind（详见 source-kind.ts 的版本依赖表）。
     gates.push(gateSourceKind(readSourceKindFacts(log)))
   }
-  // 总判聚合：fail > warn > ok。`skipped` 有意不参与——它是「本门无从判定」的
-  // 中性档，既非通过也非异常，抬升总判会把冷态会话全变成「注意」（实测噪声源）。
+  return {
+    sessionId: context.sessionId,
+    // 没有代次事实就不主张优先级：优先级是「先看谁」的排序主张，无据时按普通处理。
+    priority: context.generations === undefined ? 'normal' : sessionPriority(context.generations),
+    gates,
+    ...(tail === undefined ? {} : { tail }),
+    hasLog: log !== undefined,
+  }
+}
+
+/**
+ * 宿主侧补齐：把需要宿主态/投影缓存文件的两门（projection-cache、lossless-json）
+ * 插到 compaction-span 与 cold-read 之间，再按 fail > warn > ok 聚合总判。
+ * `skipped` 有意不参与——它是「本门无从判定」的中性档，抬升总判会把冷态会话全
+ * 变成「注意」（实测噪声源）。
+ */
+export function completeSessionReport(
+  part: SessionStaticPart,
+  context: Pick<GateContext, 'dshHome' | 'projectionState' | 'attribute' | 'now'>,
+): SessionHealthReport {
+  const gates = [...part.gates]
+  if (part.hasLog && part.tail !== undefined) {
+    const at = gates.findIndex(gate => gate.id === 'compaction-span') + 1
+    gates.splice(at, 0,
+      gateProjectionCache(readProjectionCache(part.sessionId, part.tail.lastSeq, context.dshHome)),
+      gateLosslessJson(context.projectionState, context.attribute),
+    )
+  }
   const level: GateLevel = gates.some(gate => gate.level === 'fail')
     ? 'fail'
     : gates.some(gate => gate.level === 'warn') ? 'warn' : 'ok'
   return {
-    sessionId: context.sessionId,
+    sessionId: part.sessionId,
     level,
-    // 没有代次事实就不主张优先级：优先级是「先看谁」的排序主张，无据时按普通处理。
-    priority: context.generations === undefined ? 'normal' : sessionPriority(context.generations),
+    priority: part.priority,
     gates,
     generatedAt: (context.now ?? Date.now)(),
   }
+}
+
+/** 聚合全部 gate 结果为一份报告（= 静态收集 + 宿主侧补齐）。 */
+export function buildSessionReport(context: GateContext): SessionHealthReport {
+  return completeSessionReport(collectSessionStatic(context), context)
 }

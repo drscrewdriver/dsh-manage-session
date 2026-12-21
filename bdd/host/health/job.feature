@@ -1,10 +1,11 @@
 # @bdd-source: src/host/health/job.ts
-# @bdd-anchor: HEALTH_SCAN_TICK
+# @bdd-anchor: HEALTH_SCAN_SLICE_MS
+# @bdd-anchor: HealthScanOptions
 # @bdd-anchor: HealthScanHost
 # @bdd-anchor: HealthScanSnapshot
 # @bdd-anchor: healthScanSnapshot
 # @bdd-anchor: startHealthScan
-# @bdd-hash: 3d921f5eb276
+# @bdd-hash: 101873586169
 
 Feature: host/health/job
   作为本仓维护者
@@ -13,7 +14,7 @@ Feature: host/health/job
 
   Scenario: 【现状】host/health/job 的导出面与锚点一致
     Given 源码文件 "src/host/health/job.ts" 存在于当前工作树
-    And 其导出面包含 `HEALTH_SCAN_TICK`、`HealthScanHost`、`HealthScanSnapshot`、`healthScanSnapshot`、`startHealthScan`
+    And 其导出面包含 `HEALTH_SCAN_SLICE_MS`、`HealthScanOptions`、`HealthScanHost`、`HealthScanSnapshot`、`healthScanSnapshot`、`startHealthScan`
     When 运行本仓门禁测试（含 bdd-anchors 核对）
     Then 镜像 bdd/host/health/job.feature 的锚点与源码导出一一对应
 

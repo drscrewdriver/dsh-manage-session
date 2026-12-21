@@ -5,7 +5,7 @@
 # @bdd-anchor: SessionHealthReport
 # @bdd-anchor: GateContext
 # @bdd-anchor: TailFacts
-# @bdd-hash: 473695d79beb
+# @bdd-hash: 72f41939f796
 
 Feature: host/health/gates
   作为本仓维护者

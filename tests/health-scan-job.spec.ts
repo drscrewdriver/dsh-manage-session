@@ -11,8 +11,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { handleMethod, HealthCache, type StewardRuntime } from '../src/index.ts'
+import { handleMethod, HealthCache, startHealthScan, type StewardRuntime } from '../src/index.ts'
 import { encodeZstdLogFrames } from '../src/host/health/log-rewrite.ts'
+import { discoverSessions } from '../src/host/health/scan.ts'
+import { buildSessionReport, collectSessionStatic, completeSessionReport } from '../src/host/health/gates.ts'
 import type { SessionHealthReport } from '../src/host/health/gates.ts'
 
 type Row = Record<string, unknown>
@@ -230,6 +232,106 @@ describe('session-health-scan 宿主后台任务', () => {
       await sleep(100)
       const still = await handleMethod('session-health-scan', {}, runtime) as Record<string, unknown>
       expect(still.status).toBe('idle')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('后台体检的性能红线：单次枚举 + 时间预算分片', () => {
+  it('语料只枚举一次：扫描中新增的会话不进本轮；快照轮询不重复枚举/计数', async () => {
+    const root = makeCorpus(12)
+    try {
+      const cache = new HealthCache()
+      const runtime = makeRuntime(root, cache)
+      let discoverCalls = 0
+      let countCalls = 0
+      const host = {
+        dshHome: root,
+        cache,
+        discover: (home?: string) => { discoverCalls += 1; return discoverSessions(home) },
+        countCorpus: (home?: string) => { countCalls += 1; return discoverSessions(home).length },
+      }
+      const started = startHealthScan(host, { budgetMs: 0 })
+      expect(started.status).toBe('running')
+      expect(started.total).toBe(12)
+      expect(discoverCalls).toBe(1)
+
+      // 扫描途中语料变化：新增一条会话。本轮分母与结果必须仍是开扫时的那一份。
+      writeLog(root, 'session-job-latecomer')
+      const done = await waitSnapshot(runtime, snap => snap.status === 'done') as Record<string, unknown>
+      expect(done.total).toBe(12)
+      expect(done.scanned).toBe(12)
+      expect(discoverCalls).toBe(1)
+      expect((done.findings as SessionHealthReport[]).map(item => item.sessionId)).not.toContain('session-job-latecomer')
+
+      // done 之后的轮询只读内存：语料计数走 5s TTL，不会每次调用都遍历目录。
+      const countsAfterDone = countCalls
+      for (let i = 0; i < 20; i += 1) await handleMethod('session-health-scan', {}, runtime)
+      expect(countCalls).toBe(countsAfterDone)
+      expect(discoverCalls).toBe(1)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('预算到点就让出：budgetMs=0 时每个 tick 只推进 1 个会话，中间进度逐条可见', async () => {
+    const root = makeCorpus(12)
+    try {
+      const cache = new HealthCache()
+      const runtime = makeRuntime(root, cache)
+      const seen: number[] = []
+      startHealthScan({ dshHome: root, cache }, { budgetMs: 0 })
+      let snap = await handleMethod('session-health-scan', {}, runtime) as Record<string, unknown>
+      while (snap.status === 'running') {
+        if (typeof snap.scanned === 'number' && snap.scanned > 0) seen.push(snap.scanned)
+        await new Promise<void>(resolve => { setImmediate(resolve) })
+        snap = await handleMethod('session-health-scan', {}, runtime) as Record<string, unknown>
+      }
+      expect(snap.status).toBe('done')
+      expect(snap.scanned).toBe(12)
+      // 旧实现固定 5 个/tick（可见值只会有 5、10）；现在每一片只处理 1 个会话。
+      for (const expected of [1, 4, 8, 11]) expect(seen).toContain(expected)
+      for (let i = 1; i < seen.length; i += 1) expect(seen[i]! - seen[i - 1]!).toBeLessThanOrEqual(1)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('静态门 / 宿主补齐 的分工（worker 回传契约）', () => {
+  it('静态部分可结构化克隆；补齐后的报告与 buildSessionReport 完全一致', () => {
+    const root = makeCorpus(2)
+    try {
+      const session = discoverSessions(root)[0]!
+      const part = collectSessionStatic({
+        sessionId: session.sessionId,
+        ...(session.logPath === undefined ? {} : { logPath: session.logPath }),
+        generations: session.generations,
+      })
+      // worker 只回传可克隆的纯数据：过一遍 JSON 往返后仍能补齐。
+      const wire = JSON.parse(JSON.stringify(part)) as typeof part
+      expect(wire.hasLog).toBe(true)
+      expect(wire.gates.map(gate => gate.id)).toEqual(['generation', 'log-integrity', 'compaction-span', 'cold-read', 'source-kind'])
+      expect(wire.gates.some(gate => gate.id === 'projection-cache' || gate.id === 'lossless-json')).toBe(false)
+
+      const now = () => 1_700_000_000_000
+      const state = { demo: { val: { ok: true } } }
+      const attribute = (projection: string) => ({ projection, package: 'demo-pkg' })
+      const expected = buildSessionReport({
+        sessionId: session.sessionId,
+        ...(session.logPath === undefined ? {} : { logPath: session.logPath }),
+        generations: session.generations,
+        dshHome: root,
+        projectionState: state,
+        attribute,
+        now,
+      })
+      const completed = completeSessionReport(wire, { dshHome: root, projectionState: state, attribute, now })
+      expect(completed).toEqual(expected)
+      expect(completed.gates.map(gate => gate.id)).toEqual([
+        'generation', 'log-integrity', 'compaction-span', 'projection-cache', 'lossless-json', 'cold-read', 'source-kind',
+      ])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

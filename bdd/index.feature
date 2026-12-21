@@ -5,7 +5,7 @@
 # @bdd-anchor: StewardConfig
 # @bdd-anchor: readArchiveSet
 # @bdd-anchor: pruneArchiveFile
-# @bdd-hash: e8bea264b2a7
+# @bdd-hash: 05a5d8d0ba79
 
 Feature: index
   作为本仓维护者
