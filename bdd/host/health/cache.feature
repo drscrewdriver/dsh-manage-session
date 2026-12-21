@@ -1,7 +1,9 @@
 # @bdd-source: src/host/health/cache.ts
+# @bdd-anchor: HealthScanStatus
 # @bdd-anchor: HealthCacheEntry
+# @bdd-anchor: HealthScanState
 # @bdd-anchor: HealthCache
-# @bdd-hash: cea5f8f536fc
+# @bdd-hash: 4655d9c777a0
 
 Feature: host/health/cache
   作为本仓维护者
@@ -10,7 +12,7 @@ Feature: host/health/cache
 
   Scenario: 【现状】host/health/cache 的导出面与锚点一致
     Given 源码文件 "src/host/health/cache.ts" 存在于当前工作树
-    And 其导出面包含 `HealthCacheEntry`、`HealthCache`
+    And 其导出面包含 `HealthScanStatus`、`HealthCacheEntry`、`HealthScanState`、`HealthCache`
     When 运行本仓门禁测试（含 bdd-anchors 核对）
     Then 镜像 bdd/host/health/cache.feature 的锚点与源码导出一一对应
 

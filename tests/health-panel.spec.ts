@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { HEALTH_METHOD_NAMES, HealthPanel, collectHealthFindings } from '../src/client/health-panel.tsx'
+import { HEALTH_METHOD_NAMES, HealthPanel, interpretHealthScan } from '../src/client/health-panel.tsx'
+import type { HealthReport } from '../src/client/host-api.ts'
 
 describe('HEALTH_METHOD_NAMES', () => {
   it('五条方法名全部以 session- 开头（走 host 的 session 命名空间）', () => {
@@ -43,40 +44,40 @@ describe('HealthPanel 首帧', () => {
   })
 })
 
-describe('collectHealthFindings', () => {
-  const finding = (id: string) => ({ sessionId: id, level: 'fail', priority: 'normal', updatedAt: 1, bytes: 1, gates: [] })
+describe('interpretHealthScan：宿主快照 → 面板状态', () => {
+  const finding = (id: string): HealthReport => ({ sessionId: id, level: 'fail', priority: 'normal', generatedAt: 1, gates: [] })
 
-  it('首批不发送 resume：宿主无缓存时不把 scanned:0 当成「无异常」', async () => {
-    const bodies: Record<string, unknown>[] = []
-    const call = (async (_method: string, body: unknown) => {
-      const req = body as Record<string, unknown>
-      bodies.push(req)
-      // 与真实宿主一致：resume 只读缓存，无缓存时 scanned:0 且无 findings。
-      if (req.resume === true) return { ok: true, cached: false, scanned: 0, total: 2, offset: 0, findings: [] }
-      const offset = Number(req.offset ?? 0)
-      return offset === 0
-        ? { ok: true, scanned: 1, total: 2, offset: 0, findings: [finding('s1')] }
-        : { ok: true, scanned: 1, total: 2, offset: 1, findings: [] }
-    }) as never
-
-    const out = await collectHealthFindings(call)
-
-    expect(bodies).toHaveLength(2)
-    expect(bodies.every(body => body.resume === undefined)).toBe(true)
-    expect(bodies.map(body => body.offset)).toEqual([0, 1])
-    expect(out.error).toBeUndefined()
-    expect(out.findings?.map(item => item.sessionId)).toEqual(['s1'])
+  it('idle 快照不是「无异常」：不显示空列表、不显示进度', () => {
+    const view = interpretHealthScan({ ok: true, status: 'idle', scanned: 0, total: 2, offset: 0, findings: [] })
+    expect(view).toMatchObject({ scanning: false, progress: null, done: false })
+    expect(view.findings).toBeUndefined()
   })
 
-  it('若宿主异常回 cached:true，缓存命中按缓存 findings 呈现而不是空列表', async () => {
-    let calls = 0
-    const call = (async () => {
-      calls += 1
-      return { ok: true, cached: true, scanned: 0, total: 2, offset: 0, findings: [finding('cached-s1')] }
-    }) as never
+  it('running 快照：给出真实进度与宿主起点时刻，承接切页后的进行中扫描', () => {
+    const view = interpretHealthScan({ ok: true, status: 'running', scanned: 40, total: 100, offset: 40, findings: [], startedAt: 1234 })
+    expect(view).toMatchObject({ scanning: true, progress: { done: 40, total: 100 }, done: false, startedAt: 1234 })
+    expect(view.findings).toBeUndefined()
+  })
 
-    const out = await collectHealthFindings(call)
-    expect(calls).toBe(1)
-    expect(out.findings?.map(item => item.sessionId)).toEqual(['cached-s1'])
+  it('done 快照：完整 findings 与生成时刻来自宿主内存，而不是客户端拼出来的', () => {
+    const view = interpretHealthScan({
+      ok: true, status: 'done', scanned: 2, total: 2, offset: 2, cached: true,
+      findings: [finding('s1')], generatedAt: 9999, currentTotal: 3,
+    })
+    expect(view.scanning).toBe(false)
+    expect(view.findings?.map(item => item.sessionId)).toEqual(['s1'])
+    expect(view.cacheInfo).toEqual({ generatedAt: 9999, total: 2, currentTotal: 3 })
+  })
+
+  it('done 且 findings 为空：这才是真的「无异常」', () => {
+    const view = interpretHealthScan({ ok: true, status: 'done', total: 2, findings: [], generatedAt: 5, currentTotal: 2 })
+    expect(view).toMatchObject({ scanning: false, progress: null, done: true })
+    expect(view.findings).toEqual([])
+  })
+
+  it('failed 快照：如实报错，不把半份结果当完成', () => {
+    const view = interpretHealthScan({ ok: true, status: 'failed', error: '未发现任何会话日志', findings: [] })
+    expect(view).toMatchObject({ scanning: false, progress: null, done: true, error: '未发现任何会话日志' })
+    expect(view.findings).toBeUndefined()
   })
 })

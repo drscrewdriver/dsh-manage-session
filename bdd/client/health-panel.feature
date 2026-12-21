@@ -1,10 +1,11 @@
 # @bdd-source: src/client/health-panel.tsx
 # @bdd-anchor: PanelTranslate
-# @bdd-anchor: HealthScanCall
-# @bdd-anchor: collectHealthFindings
+# @bdd-anchor: HEALTH_SCAN_POLL_MS
+# @bdd-anchor: HealthScanView
+# @bdd-anchor: interpretHealthScan
 # @bdd-anchor: HealthPanel
 # @bdd-anchor: HEALTH_METHOD_NAMES
-# @bdd-hash: 1df231ca46ff
+# @bdd-hash: 3ef3fef34757
 
 Feature: client/health-panel
   作为本仓维护者
@@ -13,7 +14,7 @@ Feature: client/health-panel
 
   Scenario: 【现状】client/health-panel 的导出面与锚点一致
     Given 源码文件 "src/client/health-panel.tsx" 存在于当前工作树
-    And 其导出面包含 `PanelTranslate`、`HealthScanCall`、`collectHealthFindings`、`HealthPanel`、`HEALTH_METHOD_NAMES`
+    And 其导出面包含 `PanelTranslate`、`HEALTH_SCAN_POLL_MS`、`HealthScanView`、`interpretHealthScan`、`HealthPanel`、`HEALTH_METHOD_NAMES`
     When 运行本仓门禁测试（含 bdd-anchors 核对）
     Then 镜像 bdd/client/health-panel.feature 的锚点与源码导出一一对应
 

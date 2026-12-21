@@ -4,7 +4,7 @@
  * 三态流转完全由 host 侧报告驱动，客户端只做展示与触发；重型动作都在 host，
  * 渲染周期内不发同步重活。
  */
-import { createElement, useEffect, useState, type ReactElement } from 'react'
+import { createElement, useEffect, useRef, useState, type ReactElement } from 'react'
 import {
   callHostAny,
   type CompactionBatchRepairResponse,
@@ -39,48 +39,72 @@ const LEVEL_LABEL = {
 } as const
 
 /**
- * 单批扫描的会话数。
+ * 快照轮询间隔（毫秒）。
  *
- * 宿主侧 `scanSessions` 是同步循环，一次批太大就长时间占住事件循环、界面全无反馈。
- * 小批次连续调用把控制权交回客户端：每批之间有真实的进度与计时，且宿主无需持有
- * 跨请求状态（见 host/health/scan.ts 的 offset 语义）。
+ * 扫描由**宿主**在后台推进；客户端只是每隔一小段时间读一次状态快照。切到别的
+ * 页面时组件卸载、轮询停止，但宿主那一轮体检照跑不误；重新打开面板会再读同一份
+ * 宿主内存状态，进行中的接着显示进度，已完成的直接出列表。
  */
-const SCAN_BATCH = 5
+export const HEALTH_SCAN_POLL_MS = 400
 
-export interface HealthScanCall {
-  <T>(method: string, body: unknown, timeout?: number): Promise<Partial<T> & { ok: boolean; error?: string }>
+/** 一份宿主快照在面板上的投影（纯函数，便于单测）。 */
+export interface HealthScanView {
+  /** 宿主是否正在跑这一轮。 */
+  scanning: boolean
+  /** 进行中的进度（done=已访问，total=语料总数）。 */
+  progress: { done: number; total: number } | null
+  /** 结束（成功或失败）时为 true；失败见 error。 */
+  done: boolean
+  /** 仅完成时给出：完整问题列表（来自宿主内存）。 */
+  findings?: HealthReport[]
+  /** 仅完成时给出：结果生成时刻与语料数（用于「N 分钟前」与变化提示）。 */
+  cacheInfo?: { generatedAt: number; total: number; currentTotal: number }
+  /** 本轮开始时刻（宿主时钟），重开面板后计时从真实起点延续。 */
+  startedAt?: number
+  /** 请求或扫描失败的原因。 */
+  error?: string
 }
 
-/**
- * 跑完一轮真实的分批体检。
- *
- * 首批**绝不带 `resume`**：宿主无缓存时对 resume 只回 `cached:false` + `scanned:0`，
- * 若把 `scanned:0` 当成「语料已走完」，空 findings 就会被显示成「未发现异常会话」。
- * `resume` 只留给挂载时的一次缓存探测（见组件里的 useEffect）。
- */
-export async function collectHealthFindings(
-  call: HealthScanCall,
-  onProgress?: (done: number, total: number) => void,
-): Promise<{ findings?: HealthReport[]; error?: string }> {
-  const collected: HealthReport[] = []
-  let offset = 0
-  for (;;) {
-    const res = await call<HealthScanResponse>(
-      'session-health-scan',
-      { limit: SCAN_BATCH, offset, onlyProblems: true },
-      120_000,
-    )
-    if (res.ok !== true) return { error: res.error ?? '体检失败' }
-    // 防御：真扫描不该回 cached；万一回了也不把它的 scanned:0 当扫描结果。
-    if (res.cached === true) return { findings: collected.length > 0 ? collected : (res.findings ?? []) }
-    const total = res.total ?? 0
-    const scanned = res.scanned ?? 0
-    collected.push(...(res.findings ?? []))
-    offset += scanned
-    onProgress?.(offset, total)
-    if (scanned === 0 || offset >= total) break
+/** 把宿主快照翻译成面板状态。绝不把 idle/running 当成「无异常」。 */
+export function interpretHealthScan(res: HealthScanResponse): HealthScanView {
+  if (res.ok !== true) {
+    return { scanning: false, progress: null, done: true, error: res.error ?? '体检失败' }
   }
-  return { findings: collected }
+  const status = res.status ?? (res.cached === true ? 'done' : 'idle')
+  if (status === 'running') {
+    return {
+      scanning: true,
+      progress: { done: res.scanned ?? 0, total: res.total ?? 0 },
+      done: false,
+      ...(res.startedAt === undefined ? {} : { startedAt: res.startedAt }),
+    }
+  }
+  if (status === 'done') {
+    const total = res.total ?? 0
+    return {
+      scanning: false,
+      progress: null,
+      done: true,
+      findings: res.findings ?? [],
+      cacheInfo: {
+        generatedAt: res.generatedAt ?? Date.now(),
+        total,
+        currentTotal: res.currentTotal ?? total,
+      },
+      ...(res.startedAt === undefined ? {} : { startedAt: res.startedAt }),
+    }
+  }
+  if (status === 'failed') {
+    return {
+      scanning: false,
+      progress: null,
+      done: true,
+      error: res.error ?? '体检失败',
+      ...(res.startedAt === undefined ? {} : { startedAt: res.startedAt }),
+    }
+  }
+  // idle：还没扫过。什么都不动，绝不显示「未发现异常会话」。
+  return { scanning: false, progress: null, done: false }
 }
 
 /**
@@ -125,6 +149,61 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
   const [cacheInfo, setCacheInfo] = useState<{ generatedAt: number; total: number; currentTotal: number } | null>(null)
   /** 相对时间的走字刻度：缓存提示里的「N 分钟前」需要自己更新。 */
   const [, setClockTick] = useState(0)
+  /** 轮询定时器与取消令牌：卸载/重新发起时递增令牌，丢弃迟到的响应。 */
+  const pollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const pollToken = useRef(0)
+
+  const stopPolling = (): void => {
+    pollToken.current += 1
+    if (pollTimer.current !== undefined) {
+      clearTimeout(pollTimer.current)
+      pollTimer.current = undefined
+    }
+  }
+
+  /** 应用一份宿主快照；返回宿主是否仍在跑（需要继续轮询）。 */
+  const applyScanSnapshot = (res: HealthScanResponse): boolean => {
+    const view = interpretHealthScan(res)
+    if (view.startedAt !== undefined) setStartedAt(view.startedAt)
+    if (view.error !== undefined) {
+      setError(view.error)
+      setScanning(false)
+      setProgress(null)
+      setFindings(null)
+      setCacheInfo(null)
+      return false
+    }
+    if (view.scanning) {
+      setError(null)
+      setScanning(true)
+      setProgress(view.progress)
+      return true
+    }
+    setScanning(false)
+    setProgress(null)
+    if (view.done) {
+      if (view.findings !== undefined) setFindings(view.findings)
+      if (view.cacheInfo !== undefined) setCacheInfo(view.cacheInfo)
+    }
+    return false
+  }
+
+  /** 读一次快照；还在跑就安排下一次轮询。 */
+  const pollScan = (token: number): void => {
+    void callHostAny<HealthScanResponse>('session-health-scan', {}, 30_000)
+      .then((res) => {
+        if (token !== pollToken.current) return
+        if (applyScanSnapshot(res)) {
+          pollTimer.current = setTimeout(() => { pollScan(token) }, HEALTH_SCAN_POLL_MS)
+        }
+      })
+      .catch((err: unknown) => {
+        if (token !== pollToken.current) return
+        setScanning(false)
+        setProgress(null)
+        setError(String(err instanceof Error ? err.message : err))
+      })
+  }
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
@@ -132,20 +211,20 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
     return () => { document.removeEventListener('keydown', onKey) }
   }, [onClose])
 
-  // 挂载时零成本探一次缓存：命中就直接出内容。
-  // 不命中时**什么都不做**——绝不偷偷跑扫描，挂载即干重活正是上一版被诟病的地方。
+  // 挂载时只读宿主快照：有在跑的一轮就接着显示进度并续上轮询；已完成的直接出
+  // 列表。不发起新扫描——「挂载即干重活」仍然被禁止。卸载只停轮询，宿主照跑。
   useEffect(() => {
-    void callHostAny<HealthScanResponse>('session-health-scan', { resume: true }, 30_000)
+    stopPolling()
+    const token = pollToken.current
+    void callHostAny<HealthScanResponse>('session-health-scan', {}, 30_000)
       .then((res) => {
-        if (res.ok === true && res.cached === true) {
-          setFindings(res.findings ?? [])
-          setCacheInfo({
-            generatedAt: res.generatedAt ?? 0,
-            total: res.total ?? 0,
-            currentTotal: res.currentTotal ?? res.total ?? 0,
-          })
+        if (token !== pollToken.current) return
+        if (applyScanSnapshot(res)) {
+          pollTimer.current = setTimeout(() => { pollScan(token) }, HEALTH_SCAN_POLL_MS)
         }
       })
+      .catch(() => { /* 快照读取失败不打扰首帧：按钮仍可发起体检 */ })
+    return () => { stopPolling() }
   }, [])
 
   // 相对时间的走字：只在确实显示缓存提示时才起定时器。
@@ -163,7 +242,10 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
   }, [scanning, startedAt])
 
   const runScan = (): void => {
-    // 「开始体检」/「刷新」一律走真实扫描；缓存只由挂载时的 resume 探测读取。
+    // 「开始体检」/「刷新」向宿主发起新一轮后台扫描（已在跑则复用当前这一轮，
+    // 不会重开或清掉进度）。客户端只负责轮询快照，切页面不会打断扫描。
+    stopPolling()
+    const token = pollToken.current
     setScanning(true)
     setError(null)
     setDetail(null)
@@ -175,22 +257,19 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
     setProgress({ done: 0, total: 0 })
     setStartedAt(Date.now())
     setElapsedMs(0)
-    void (async () => {
-      try {
-        const { findings, error: scanError } = await collectHealthFindings(callHostAny, (done, total) => {
-          setProgress({ done, total })
-        })
-        if (scanError !== undefined) {
-          setError(scanError)
-          return
+    void callHostAny<HealthScanResponse>('session-health-scan', { start: true }, 30_000)
+      .then((res) => {
+        if (token !== pollToken.current) return
+        if (applyScanSnapshot(res)) {
+          pollTimer.current = setTimeout(() => { pollScan(token) }, HEALTH_SCAN_POLL_MS)
         }
-        setFindings(findings ?? [])
-      } catch (err: unknown) {
-        setError(String(err instanceof Error ? err.message : err))
-      } finally {
+      })
+      .catch((err: unknown) => {
+        if (token !== pollToken.current) return
         setScanning(false)
-      }
-    })()
+        setProgress(null)
+        setError(String(err instanceof Error ? err.message : err))
+      })
   }
 
   /**

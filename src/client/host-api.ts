@@ -124,20 +124,32 @@ export interface HealthReport {
   generatedAt: number
 }
 
-/** 体检扫描响应。 */
+/**
+ * 体检扫描响应：宿主侧后台任务的**状态快照**。
+ *
+ * `session-health-scan` 带 `{ start: true }` 发起（已在跑则复用当前一轮），
+ * 不带参数只读快照。快照四种状态：idle / running / done / failed。
+ */
 export interface HealthScanResponse {
   ok: boolean
-  /** 本次响应是否来自缓存（`resume: true` 时的命中标记）。 */
-  cached?: boolean
-  /** 本批已访问的会话数（分批扫描的进度步长）。 */
+  /** 宿主后台任务状态。旧宿主不带该字段，按旧协议处理。 */
+  status?: 'idle' | 'running' | 'done' | 'failed'
+  /** 已访问的会话数（running 时是进度步长）。 */
   scanned?: number
-  /** 语料总数（进度分母）；缓存命中时为**缓存生成时**的语料总数。 */
+  /** 本轮语料总数（进度分母）。 */
   total?: number
-  /** 本批起点（原样回显）。 */
+  /** 与 scanned 同值：已处理到哪个 offset。 */
   offset?: number
+  /** 仅 done 时给出：完整的问题列表（宿主内存中的结果）。 */
   findings?: HealthReport[]
-  /** 缓存的生成时刻（epoch ms）；仅缓存命中时给出。 */
+  /** 仅 done 时为 true：结果来自宿主内存。 */
+  cached?: boolean
+  /** 结果的生成时刻（epoch ms）。 */
   generatedAt?: number
+  /** 本轮扫描开始时刻（epoch ms），用于跨页面恢复计时。 */
+  startedAt?: number
+  /** 本轮结束时刻（epoch ms）。 */
+  finishedAt?: number
   /** 当前语料总数；与 `total` 不一致即「语料已变化」。 */
   currentTotal?: number
   error?: string

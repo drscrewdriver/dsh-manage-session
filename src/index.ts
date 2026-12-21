@@ -62,11 +62,12 @@ import {
 } from './host/settings-bridge.ts'
 import { buildProjectionOwnerIndex, createAttributor, defaultProfileNodeModules } from './host/health/attribution.ts'
 import { HealthCache } from './host/health/cache.ts'
+import { healthScanSnapshot, startHealthScan } from './host/health/job.ts'
 import { buildSessionReport, type SessionHealthReport } from './host/health/gates.ts'
 import { projectionStateForSession, type ProjectionStateCtx } from './host/health/projection-state.ts'
 import { decodeSessionLogFile } from './host/health/decode.ts'
 import { assessRepair, prescribe, quarantineProjectionCache } from './host/health/repair.ts'
-import { countCorpus, findSession, findSessionLog, scanSessions } from './host/health/scan.ts'
+import { findSession, findSessionLog } from './host/health/scan.ts'
 import { gateSourceKind, migrateSessionSourceKind, readSourceKindFacts } from './host/health/source-kind.ts'
 import { gateCompactionSpan, readCompactionSpanFacts, repairCompactionSpan } from './host/health/compaction-span.ts'
 import { TitleMemo, resolveTitlesFromProjections, type CatalogCtxFace, type CatalogTitleRecord } from './host/catalog/title-source.ts'
@@ -117,6 +118,8 @@ export { countCorpus, discoverSessions, findSession, findSessionLog, scanSession
 export type { DiscoveredSession } from './host/health/scan.ts'
 export { HealthCache } from './host/health/cache.ts'
 export type { HealthCacheEntry } from './host/health/cache.ts'
+export { healthScanSnapshot, startHealthScan } from './host/health/job.ts'
+export type { HealthScanSnapshot } from './host/health/job.ts'
 export { assessRepair } from './host/health/repair.ts'
 export type { RepairAssessment, RepairVerdict } from './host/health/repair.ts'
 
@@ -272,9 +275,6 @@ function asSessionId(value: unknown): string | undefined {
   if (!/^[A-Za-z0-9._:-]+$/.test(trimmed)) return undefined
   return trimmed
 }
-
-/** 单会话体检的最大扫描上限。 */
-const MAX_SCAN_LIMIT = 200
 
 /** 运行时依赖。 */
 export interface StewardRuntime {
@@ -1515,52 +1515,12 @@ export async function handleMethod(
   }
 
   if (method === 'session-health-scan') {
-    const request = (payload ?? {}) as { limit?: unknown; offset?: unknown; onlyProblems?: unknown; resume?: unknown }
-    const onlyProblems = request.onlyProblems !== false
-
-    // resume：**纯读缓存，不扫描**（面板挂载时零成本探一次）。
-    // 无缓存时如实回 cached:false 并捎带语料总数，让面板知道「有多少待体检」，
-    // 而不是偷偷跑一批——挂载就干重活是上一版被诟病的问题。
-    if (request.resume === true) {
-      const cached = runtime.cache?.read()
-      if (cached === undefined) {
-        return { ok: true, cached: false, scanned: 0, total: countCorpus(runtime.dshHome), offset: 0, findings: [] }
-      }
-      return {
-        ok: true,
-        cached: true,
-        scanned: 0,
-        total: cached.total,
-        offset: 0,
-        findings: cached.findings,
-        generatedAt: cached.generatedAt,
-        // 当前语料总数：客户端据此提示「语料已变化，建议刷新」。
-        currentTotal: countCorpus(runtime.dshHome),
-      }
-    }
-
-    const limit = typeof request.limit === 'number' && Number.isFinite(request.limit)
-      ? Math.max(1, Math.min(MAX_SCAN_LIMIT, Math.floor(request.limit)))
-      : 30
-    // offset 支持分批扫描：客户端用小批次连续调用并自行累计进度。
-    const offset = typeof request.offset === 'number' && Number.isFinite(request.offset) && request.offset > 0
-      ? Math.floor(request.offset)
-      : 0
-    const result = scanSessions({
-      dshHome: runtime.dshHome,
-      limit,
-      offset,
-      onlyProblems,
-      attribute: runtime.attribute,
-      projectionStateFor: runtime.projectionStateFor,
-    })
-    // 累积缓存：`offset: 0` 起一轮，走满语料才成型（半途而废不留半份缓存）。
-    // 只累积「只列问题」的视图；onlyProblems=false 的扫描不碰缓存。
-    if (result.ok && onlyProblems) {
-      if (offset === 0) runtime.cache?.begin(result.total)
-      runtime.cache?.append(result.findings, result.scanned)
-    }
-    return result
+    // 后台扫描状态机：start 发起（已在跑则复用当前这一轮），不带 start 只读快照。
+    // 扫描在宿主定时器里推进，与任何客户端请求解耦——切换页面不会打断它；
+    // 结果留在宿主内存的 HealthCache 里，重启前一直可读。
+    const request = (payload ?? {}) as { start?: unknown }
+    if (request.start === true) return startHealthScan(runtime)
+    return healthScanSnapshot(runtime)
   }
 
   // session-health-compaction-repair-batch：对客户端传来的 sessionIds 逐条走与单条

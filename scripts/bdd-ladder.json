@@ -5,8 +5,8 @@
   "package": "dsh-manage-session",
   "baseVersion": "2.1.9",
   "from": "2.1.10",
-  "to": "2.1.71",
-  "totalSlices": 60,
+  "to": "2.1.74",
+  "totalSlices": 61,
   "versionFiles": [
     "package.json",
     "dsh.plugin.json",
@@ -744,6 +744,18 @@
         "rc": true,
         "release": true
       }
+    },
+    {
+      "index": 61,
+      "src": "src/host/health/job.ts",
+      "mirror": "bdd/host/health/job.feature",
+      "version": "2.1.74",
+      "rcVersion": "2.1.74-rc.1",
+      "type": "B",
+      "published": {
+        "rc": false,
+        "release": false
+      }
     }
   ],
   "versionMentions": [
@@ -761,6 +773,8 @@
   ],
   "skippedVersions": [
     "2.1.62",
-    "2.1.69"
+    "2.1.69",
+    "2.1.72",
+    "2.1.73"
   ]
 }
