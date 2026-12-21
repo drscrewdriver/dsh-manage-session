@@ -754,7 +754,7 @@
       "type": "B",
       "published": {
         "rc": false,
-        "release": false
+        "release": true
       }
     }
   ],
