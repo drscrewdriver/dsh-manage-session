@@ -7,6 +7,7 @@
 import { createElement, useEffect, useState, type ReactElement } from 'react'
 import {
   callHostAny,
+  type CompactionBatchRepairResponse,
   type CompactionRepairResponse,
   type HealthGate,
   type HealthRepairResponse,
@@ -111,6 +112,9 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
   const [spanRepairing, setSpanRepairing] = useState(false)
   /** compaction 区间改写结果提示（一次性；同上）。 */
   const [spanNote, setSpanNote] = useState<string | null>(null)
+  const [spanBatchRepairing, setSpanBatchRepairing] = useState(false)
+  /** 批量区间改写结果提示（一次性；新一轮体检时清除）。 */
+  const [spanBatchNote, setSpanBatchNote] = useState<string | null>(null)
   const [discharge, setDischarge] = useState<HealthRepairResponse | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   /** 分批扫描进度：done = 已访问会话数，total = 语料总数（0 表示尚未拿到分母）。 */
@@ -165,6 +169,7 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
     setDetail(null)
     setDischarge(null)
     setMigrateNote(null)
+    setSpanBatchNote(null)
     setFindings(null)
     setCacheInfo(null)
     setProgress({ done: 0, total: 0 })
@@ -296,6 +301,42 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
       .finally(() => setSpanRepairing(false))
   }
 
+  // 批量区间改写：对当前体检列表里 compaction-span 门为 fail 的会话逐条调用宿主
+  // 批处理（每条都走同一套备份→改写→复验→失败回滚）。单条失败不影响其余会话，
+  // 结果按「修复了几个会话 / 失败几个」回报，并把转好的行从列表摘掉。
+  const runSpanBatchRepair = (sessionIds: string[]): void => {
+    setSpanBatchRepairing(true)
+    setError(null)
+    setSpanBatchNote(null)
+    setDetail(null)
+    setDischarge(null)
+    void callHostAny<CompactionBatchRepairResponse>(
+      'session-health-compaction-repair-batch',
+      { sessionIds },
+      600_000,
+    )
+      .then((res) => {
+        for (const item of res.items ?? []) {
+          if (item.after !== undefined) reconcileRow(item.after)
+        }
+        const items = res.items ?? []
+        if (items.length === 0 && res.error !== undefined) {
+          setError(res.error)
+          return
+        }
+        const repaired = res.repaired ?? 0
+        const records = res.repairedRecords ?? 0
+        const failed = res.failed ?? 0
+        if (res.ok === true) {
+          setSpanBatchNote(`${translate(t, 'health.compactionBatchRepaired', { n: repaired, m: records })} ${translate(t, 'health.compactionRestart')}`)
+        } else {
+          setSpanBatchNote(`${translate(t, 'health.compactionBatchPartial', { n: repaired, m: records, failed })} ${translate(t, 'health.compactionRestart')}`)
+        }
+      })
+      .catch((err: unknown) => setError(String(err instanceof Error ? err.message : err)))
+      .finally(() => setSpanBatchRepairing(false))
+  }
+
   const report = detail?.report ?? discharge?.after
   const lines: (ReactElement | null)[] = []
 
@@ -376,6 +417,27 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
     if (findings.length === 0) {
       lines.push(createElement('div', { key: 'clean', className: 'dms_empty' }, translate(t, 'health.empty')))
     } else {
+      // 批量修复入口：只挑 compaction-span 门为 fail（v4 且宿主会拒收）的会话；
+      // warn 是 v3 线、由宿主迁移负责，不在这里批量改写。
+      const spanTargets = findings
+        .filter(item => item.gates.some(gate => gate.id === 'compaction-span' && gate.level === 'fail'))
+        .map(item => item.sessionId)
+      if (spanTargets.length > 0) {
+        lines.push(createElement('div', { key: 'spanBatch', className: 'dms_phaseRow' }, [
+          createElement('button', {
+            key: 'b',
+            type: 'button',
+            className: 'dms_actBtn',
+            disabled: spanBatchRepairing,
+            onClick: () => { runSpanBatchRepair(spanTargets) },
+          }, [
+            spanBatchRepairing ? createElement('span', { key: 'sp', className: 'dms_spinner', 'aria-hidden': 'true' }) : null,
+            createElement('span', { key: 'tx' }, spanBatchRepairing
+              ? translate(t, 'health.compactionBatchRepairing')
+              : translate(t, 'health.compactionBatchRepair', { n: spanTargets.length })),
+          ]),
+        ]))
+      }
       lines.push(createElement('ul', { key: 'list', className: 'dms_list', role: 'list' }, findings.map((item) => {
         // 行内列出「哪一门·什么档位」。只有总判徽标时，30 行「注意」彼此不可区分，
         // 用户必须逐条点开才发现原因（实测体验问题）；门摘要让信号可扫读。
@@ -400,6 +462,11 @@ export function HealthPanel({ t, onClose }: { t?: PanelTranslate; onClose: () =>
         ])
       })))
     }
+  }
+
+  // 批量修复结果提示：整批修完所有行会从 findings 摘掉（列表变空），提示不能跟着消失。
+  if (detail === null && spanBatchNote !== null) {
+    lines.push(createElement('div', { key: 'spanBatchNote', className: 'dms_status' }, spanBatchNote))
   }
 
   if (report !== undefined) {
@@ -510,4 +577,5 @@ export const HEALTH_METHOD_NAMES = [
   'session-health-session',
   'session-health-repair',
   'session-health-compaction-repair',
+  'session-health-compaction-repair-batch',
 ] as const

@@ -45,6 +45,8 @@ const PROBES = [
   { file: 'lib/index.js', needle: 'session-health-compaction-repair', why: 'host 区间改写方法' },
   { file: 'lib/index.js', needle: '.pre-compactionspan-', why: '区间改写前的备份后缀' },
   { file: 'lib/client.js', needle: 'health.compactionRepair', why: '面板上的区间修复入口' },
+  { file: 'lib/index.js', needle: 'session-health-compaction-repair-batch', why: 'host 批量区间改写方法' },
+  { file: 'lib/client.js', needle: 'health.compactionBatchRepair', why: '面板上的批量区间修复入口' },
 ]
 
 const args = new Set(process.argv.slice(2))

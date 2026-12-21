@@ -362,6 +362,7 @@ export const HEALTH_METHODS = [
   'session-health-repair',
   'session-health-source-migrate',
   'session-health-compaction-repair',
+  'session-health-compaction-repair-batch',
 ] as const
 
 /** 依据开关判定某方法是否启用。 */
@@ -1560,6 +1561,78 @@ export async function handleMethod(
       runtime.cache?.append(result.findings, result.scanned)
     }
     return result
+  }
+
+  // session-health-compaction-repair-batch：对客户端传来的 sessionIds 逐条走与单条
+  // 修复完全相同的区间改写（先整文件备份、只动 shadowedRange/shadowedSeqs、改后重新
+  // 解码复验、不过即回滚）。只处理 compaction-span 门为 fail（v4 且宿主会拒收）的
+  // 会话；已转好、无从判定或由宿主迁移负责的 v3 一律跳过不写盘。每条独立成败，
+  // 单条失败不连累后续；`ok` 仅在整批没有失败项时为 true。
+  if (method === 'session-health-compaction-repair-batch') {
+    const ids = validSessionIds(((payload ?? {}) as { sessionIds?: unknown }).sessionIds)
+    if (ids === undefined) return { ok: false, error: '缺少 sessionIds 数组' }
+    const items: Record<string, unknown>[] = []
+    let repaired = 0
+    let repairedRecords = 0
+    let skipped = 0
+    let failed = 0
+    for (const id of ids) {
+      const found = findSession(id, runtime.dshHome)
+      if (found?.logPath === undefined) {
+        failed += 1
+        items.push({ sessionId: id, ok: false, status: 'failed', error: '未找到会话当前代日志，无从改写' })
+        continue
+      }
+      const logPath = found.logPath
+      const reportAfter = (): SessionHealthReport => buildSessionReport({
+        sessionId: id,
+        dshHome: runtime.dshHome,
+        logPath,
+        generations: found.generations,
+        attribute: runtime.attribute,
+      })
+      const before = reportAfter()
+      const span = before.gates.find(gate => gate.id === 'compaction-span')
+      if (span?.level !== 'fail') {
+        runtime.cache?.patch(before)
+        skipped += 1
+        items.push({ sessionId: id, ok: true, status: 'skipped', repaired: 0, after: before })
+        continue
+      }
+      const outcome = repairCompactionSpan(id, logPath, decodeSessionLogFile(logPath), runtime.dshHome)
+      const after = reportAfter()
+      runtime.cache?.patch(after)
+      const ok = outcome.ok && outcome.verify === 'ok'
+      if (ok && (outcome.repaired ?? 0) > 0) {
+        repaired += 1
+        repairedRecords += outcome.repaired ?? 0
+      } else if (ok) {
+        skipped += 1
+      } else {
+        failed += 1
+      }
+      items.push({
+        sessionId: id,
+        ok,
+        status: ok ? ((outcome.repaired ?? 0) > 0 ? 'repaired' : 'skipped') : 'failed',
+        outcome,
+        after,
+        ...(outcome.error === undefined ? {} : { error: outcome.error }),
+      })
+      runtime.log(
+        `compaction-span batch repair ${id}: ok=${ok} repaired=${outcome.repaired ?? 0}` +
+          (outcome.error === undefined ? '' : ` error=${outcome.error}`),
+      )
+    }
+    return {
+      ok: failed === 0,
+      total: ids.length,
+      repaired,
+      repairedRecords,
+      skipped,
+      failed,
+      items,
+    }
   }
 
   const request = (payload ?? {}) as { sessionId?: unknown }

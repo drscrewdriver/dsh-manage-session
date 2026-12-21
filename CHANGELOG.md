@@ -1,5 +1,11 @@
 # Changelog / 变更日志
 
+## 2.1.73 (2026-12-21)
+
+### Added
+
+- **批量修复 compaction 区间。** 体检列表里出现 `compaction-span` 异常的会话时，面板显示「批量修复区间（N 个会话）」按钮；宿主新方法 `session-health-compaction-repair-batch` 按 `sessionIds` 逐条走同一套「先整文件备份 → 只改 `shadowedRange`/`shadowedSeqs` → 重新解码复验 → 失败即回滚」。只处理 v4 且门为 fail 的会话，已转好或 v3 由宿主迁移负责的跳过不写盘；单条失败不连累后续，回报已修复/跳过/失败会话数与改写记录数，转好的行从列表摘掉。改后提示需重启宿主生效。
+
 ## 2.1.72 (2026-12-21)
 
 ### Fixed

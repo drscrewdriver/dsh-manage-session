@@ -208,6 +208,29 @@ export interface CompactionRepairResponse {
   error?: string
 }
 
+/** 批量 compaction 区间改写（session-health-compaction-repair-batch）响应。 */
+export interface CompactionBatchRepairResponse {
+  ok: boolean
+  total?: number
+  /** 确有改写的会话数。 */
+  repaired?: number
+  /** 跨会话改写的区间记录总数。 */
+  repairedRecords?: number
+  /** 无需改写（已转好 / v3 由宿主迁移）的会话数。 */
+  skipped?: number
+  failed?: number
+  items?: {
+    sessionId: string
+    ok: boolean
+    status: 'repaired' | 'skipped' | 'failed'
+    repaired?: number
+    outcome?: CompactionRepairResponse['outcome']
+    after?: HealthReport
+    error?: string
+  }[]
+  error?: string
+}
+
 /**
  * 兼容别名：合并包时代的 `callSteward` 与 `callHostAny` 同实现（同一 fenced
  * 路由、同一返回形状），保留调用面不迁移。

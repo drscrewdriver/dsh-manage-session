@@ -5,7 +5,7 @@
 # @bdd-anchor: HistoryListResponse
 # @bdd-anchor: HistoryPurgeResponse
 # @bdd-anchor: HealthGate
-# @bdd-hash: dd17dcb848b5
+# @bdd-hash: a0ad5293295b
 
 Feature: client/host-api
   作为本仓维护者

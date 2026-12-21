@@ -4,7 +4,7 @@
 # @bdd-anchor: collectHealthFindings
 # @bdd-anchor: HealthPanel
 # @bdd-anchor: HEALTH_METHOD_NAMES
-# @bdd-hash: 2768e4e6b670
+# @bdd-hash: 1df231ca46ff
 
 Feature: client/health-panel
   作为本仓维护者
