@@ -14,7 +14,7 @@
 - 真实语料 911 份：本门与宿主校验器**0 误报 / 0 漏报**（宿主 8 份 compaction 类坏 = 本门 8 份，逐份比对）。
 - 8 份坏会话全部改写后经宿主 `restoreReleasedV4Artifact(…, KNOWN_SESSION_EVENT_TYPES)` 复验通过；改写前的副本均留在会话目录（`*.bak-<ts>`）。
 
-## 2.1.71-rc.1 (2026-12-21)
+## 2.1.71 (2026-12-21)
 
 ### Fixed
 
@@ -25,7 +25,7 @@
 - **共享日志改写底座 `host/health/log-rewrite.ts`。** 拆行 / 帧组装（header 独占首帧）/ 备份 + 临时文件 rename 原子落盘三件事只写一次，`source-kind` 与 `compaction-span` 共用。
 - **回归断言。** `tests/compaction-span.spec.ts` 断言改写后首帧仍是 header 独帧、行级差异恰好一行、备份字节等于改写前文件；署名转换路径同样加了首帧断言。
 
-## 2.1.71-rc.1 (2026-12-17)
+## 2.1.71 (2026-12-17)
 
 ### Fixed
 
