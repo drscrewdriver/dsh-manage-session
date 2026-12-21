@@ -717,7 +717,7 @@
       "rcVersion": "2.1.68-rc.1",
       "type": "B",
       "published": {
-        "rc": false,
+        "rc": true,
         "release": false
       }
     },
