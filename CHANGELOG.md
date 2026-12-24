@@ -1,4 +1,6 @@
-## 2.1.76-rc.3 (2026-12-24)
+## 2.1.76-rc.4 (2026-12-24)
+
+**rc.4：重生成 10 个语言 README 写入当前版本（修复 rc.3 的 prepublishOnly readme:check）；rc.1 lockfile、rc.2 清单滞后、rc.3 README 版本均未发布，不重用。**
 
 **rc.3：同步 `dsh.plugin.json` 版本到 2.1.76-rc.3（修复 rc.2 tag 的版本对齐门禁）；rc.1 因 lockfile 未同步、rc.2 因插件清单版本滞后均未发布，均不重用。**
 

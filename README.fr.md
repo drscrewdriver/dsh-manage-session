@@ -10,13 +10,13 @@
 [![downloads](https://img.shields.io/npm/dt/dsh-manage-session.svg?label=downloads)](https://www.npmjs.com/package/dsh-manage-session)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![DSH Web plugin](https://img.shields.io/badge/DSH-Web%20plugin-0f766e.svg)](https://github.com/drscrewdriver/dsh-manage-session)
-[![DSH >=0.1.0-rc.2 <0.4.0-0](https://img.shields.io/badge/DSH-%3E%3D0.1.0--rc.2%20%3C0.4.0--0-2563eb.svg)](https://github.com/drscrewdriver/dsh-manage-session)
+[![DSH >=0.1.0-rc.2 <0.5.0-0](https://img.shields.io/badge/DSH-%3E%3D0.1.0--rc.2%20%3C0.5.0--0-2563eb.svg)](https://github.com/drscrewdriver/dsh-manage-session)
 
 </div>
 
 > Extension DeepSeek Harness (DSH) maintenue par la communauté, non officielle.
 
-Ce document décrit **2.1.75**. Voir le [journal](CHANGELOG.md) pour les changements publiés.
+Ce document décrit **2.1.76-rc.4**. Voir le [journal](CHANGELOG.md) pour les changements publiés.
 
 ## Aperçu des fonctions
 
