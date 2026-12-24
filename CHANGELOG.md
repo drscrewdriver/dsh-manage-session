@@ -1,4 +1,6 @@
-## 2.1.76-rc.2 (2026-12-24)
+## 2.1.76-rc.3 (2026-12-24)
+
+**rc.3：同步 `dsh.plugin.json` 版本到 2.1.76-rc.3（修复 rc.2 tag 的版本对齐门禁）；rc.1 因 lockfile 未同步、rc.2 因插件清单版本滞后均未发布，均不重用。**
 
 **rc.2：同步 pnpm-lock.yaml 里 `@deepseek-ai/dsh-client-ui-context-menu` 的 peer 上界（CI frozen-lockfile 修复）；rc.1 tag 因安装门禁失败未发布，不重用。**
 
