@@ -1,3 +1,11 @@
+## 2.1.76-rc.1 (2026-12-24)
+
+**适配 DSH 0.4.0-alpha.1：workspace v3 路径、记账与 archive registry 子类兼容。**
+
+- `readWorkspaceRows` / `entityPathFor` / `restoreBookkeeping` 支持 v3 `environments` 的 dir 资源主目录，legacy `path` 优先；accounting 接受无 `path` 实体，`applyAccountingToFile` 只操作 sessionIds。
+- archive registry 的 `indexHeaders` 子类不再调用缺失的 `super.indexHeader`，改用原型探针兼容 alpha.1 的复数私有方法。
+- 声明上界 `engines.dsh` 与 `@deepseek-ai/dsh-*` 抬至 `<0.5.0-0`；验证：typecheck，490/490 tests（52 files），BDD anchors 4/4；rc 通道发布不改变 `latest`。
+
 # Changelog / 变更日志
 
 ## 2.1.75 (2026-12-21)
