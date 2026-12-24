@@ -64,6 +64,12 @@ interface StewardRegistryCompat {
   }
 }
 
+/** Base prototype methods differ by host line: old `indexHeader`, alpha.1 `indexHeaders`. */
+interface StewardHeaderIndexProto {
+  indexHeader?(this: unknown, header: StewardHeaderLike): unknown
+  indexHeaders?(this: unknown, headers: readonly StewardHeaderLike[]): unknown
+}
+
 type StewardWorkspaceConstructor = { new (ctx: Context): StewardRegistryCompat }
 
 const TOMBSTONE_LIMIT = 4096
@@ -115,7 +121,17 @@ export const StewardWorkspaceRegistry = class extends (WorkspaceRegistry as unkn
 
   async indexHeader(header: StewardHeaderLike): Promise<void> {
     if (header.id !== undefined && this.deletedSessionIds.has(header.id)) return
-    await super.indexHeader(header)
+    const base = Object.getPrototypeOf(Object.getPrototypeOf(this) as object) as StewardHeaderIndexProto | null
+    if (base === null) return
+    const kept = [header].filter(item => item.id === undefined || !this.deletedSessionIds.has(item.id))
+    if (kept.length === 0) return
+    if (typeof base.indexHeader === 'function') {
+      await base.indexHeader.call(this, kept[0]!)
+      return
+    }
+    if (typeof base.indexHeaders === 'function') {
+      await base.indexHeaders.call(this, kept)
+    }
   }
 
   clearTombstone(sessionId: string): void {

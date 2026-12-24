@@ -319,6 +319,27 @@ describe('工区表与履历', () => {
     expect(() => readWorkspaceRows(dshHome)).toThrow(/找不到工区表/)
   })
 
+  it('readWorkspaceRows v3: defaultEnvironmentId→dir resource, unresolved environments skipped', () => {
+    const dshHome = join(root, 'dsh-v3')
+    mkdirSync(join(dshHome, 'storages'), { recursive: true })
+    writeFileSync(join(dshHome, 'storages', 'workspace.json'), JSON.stringify({
+      tables: {
+        workspaces: {
+          wv3: { defaultEnvironmentId: 'env-v3', title: 'V3 区', sessionIds: ['s1'] },
+          wmissing: { defaultEnvironmentId: 'no-such-env', title: '无环境', sessionIds: [] },
+          wlegacy: { path: 'E:\\legacy', title: '旧区', sessionIds: [] },
+        },
+        environments: {
+          'env-v3': { resources: [{ kind: 'file', path: 'ignored' }, { kind: 'dir', path: 'E:\\v3-root' }] },
+        },
+      },
+    }))
+    expect(readWorkspaceRows(dshHome)).toEqual([
+      { id: 'wlegacy', path: 'E:\\legacy', title: '旧区' },
+      { id: 'wv3', path: 'E:\\v3-root', title: 'V3 区' },
+    ])
+  })
+
   it('履历首次写入即建文件，读回按条数截断且坏行跳过', () => {
     const dshHome = join(root, 'dsh')
     expect(readMoveLedger(dshHome)).toEqual([])

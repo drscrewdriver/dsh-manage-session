@@ -69,14 +69,30 @@ export function readWorkspaceRows(dshHome: string): WorkspaceRow[] {
   const file = join(dshHome, 'storages', 'workspace.json')
   if (!existsSync(file)) throw new Error('找不到工区表 workspace.json')
   const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
-    tables?: { workspaces?: Record<string, { path?: unknown; title?: unknown }> }
+    tables?: {
+      workspaces?: Record<string, { path?: unknown; title?: unknown; defaultEnvironmentId?: unknown }>
+      environments?: Record<string, { resources?: unknown }>
+    }
   }
   const table = parsed.tables?.workspaces
   if (table === null || table === undefined || typeof table !== 'object') throw new Error('工区表结构异常：缺少 tables.workspaces')
+  const environments = parsed.tables?.environments
   const rows: WorkspaceRow[] = []
   for (const [id, value] of Object.entries(table)) {
     if (value === null || typeof value !== 'object') continue
-    const path = typeof value.path === 'string' ? value.path : ''
+    let path = typeof value.path === 'string' ? value.path : ''
+    if (path === '' && typeof value.defaultEnvironmentId === 'string' && value.defaultEnvironmentId !== '') {
+      const environment = environments !== null && typeof environments === 'object'
+        ? environments[value.defaultEnvironmentId]
+        : undefined
+      const resources = Array.isArray(environment?.resources) ? environment.resources : []
+      const dir = resources.find((resource): resource is { kind: 'dir'; path: string } =>
+        resource !== null && typeof resource === 'object'
+        && (resource as { kind?: unknown }).kind === 'dir'
+        && typeof (resource as { path?: unknown }).path === 'string'
+        && (resource as { path: string }).path !== '')
+      if (dir !== undefined) path = dir.path
+    }
     if (path === '') continue
     rows.push({ id, path, title: typeof value.title === 'string' && value.title !== '' ? value.title : path })
   }

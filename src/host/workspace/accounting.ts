@@ -28,7 +28,9 @@ import { editWorkspaceDocument } from '../history/archive-source.ts'
 export interface AccountingEntityFace {
   readonly id: string
   /** 实体 canonical 路径（宿主用它做 cwd 校验，不是 workspace.json 原文）。 */
-  readonly path: string
+  readonly path?: string
+  /** alpha.1 Workspace v3: Workspace.path was removed; the main dir is on the environment. */
+  readonly defaultEnvironmentId?: string
   /** 过滤后的成员（按 cwd 校验过）—— 只作兜底读数，见 {@link rawSessionIds}。 */
   readonly sessionIds: readonly string[]
   /** 原始记账槽位（宿主实体上的公开字段；读不到时退回 {@link sessionIds}）。 */
@@ -68,7 +70,7 @@ export interface AccountingResult {
   /** true = 只改了文件，宿主内存仍是旧快照，重启 DSH 后才对得上。 */
   pendingRestart?: boolean
   /** 记账原来落在哪个工区（预热**之前**读的，之后 getter 会按新 cwd 过滤）。 */
-  from?: { workspaceId: string; path: string }
+  from?: { workspaceId: string; path?: string }
   error?: string
 }
 
@@ -284,8 +286,8 @@ export async function transferAccounting(input: {
 
   try {
     // ② 预热：attachSession 的校验读的就是这两张索引
-    registry!.sessionPaths!.set(sessionId, targetEntity!.path)
-    registry!.headers!.set(sessionId, { ...input.header, cwd: targetEntity!.path })
+    registry!.sessionPaths!.set(sessionId, target.path)
+    registry!.headers!.set(sessionId, { ...input.header, cwd: target.path })
     registry!.invalidSessionPaths?.delete(sessionId)
     registry!.missingSessionPaths?.delete(sessionId)
 
@@ -314,7 +316,12 @@ export async function transferAccounting(input: {
       ok: true,
       mode: 'host-api',
       healed: sources.length,
-      ...(sources[0] === undefined ? {} : { from: { workspaceId: sources[0].id, path: sources[0].path } }),
+      ...(sources[0] === undefined ? {} : {
+        from: {
+          workspaceId: sources[0].id,
+          ...(sources[0].path === undefined ? {} : { path: sources[0].path }),
+        },
+      }),
     }
   } catch (err) {
     const errors: string[] = [reason(err)]
@@ -324,7 +331,8 @@ export async function transferAccounting(input: {
     // 搬走了，缓存也回滚了，若缓存为空 attach 会重扫磁盘读到新 cwd 而校验失败。
     for (const source of detached) {
       try {
-        registry!.sessionPaths?.set(sessionId, source.path)
+        const reattachPath = source.path ?? prev.path
+        if (reattachPath !== undefined) registry!.sessionPaths?.set(sessionId, reattachPath)
         registry!.headers?.set(sessionId, { ...input.previousHeader })
         await source.attachSession!(sessionId)
       } catch (reattachError) {

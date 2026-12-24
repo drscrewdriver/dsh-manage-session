@@ -34,6 +34,11 @@ export interface StewardArchiveRead {
 /** workspaceRegistry 镜像面（只读 getter）。 */
 export interface StewardRegistryFace {
   readonly archivedSessionIds: readonly string[]
+  /** alpha.1 Workspace v3: main directories come from the registry, not Workspace.path. */
+  readonly defaultEnvironmentId?: string
+  readonly environments?: {
+    mainDirectory?(id: string): string
+  }
 }
 
 /** 描述归档集合解析情况的诊断信息。 */

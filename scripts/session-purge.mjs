@@ -56,6 +56,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import zlib from 'node:zlib'
 
 const ZSTD_MAGIC = 4247762216
@@ -740,10 +741,21 @@ function restoreBookkeeping(ids, cwdById) {
       changed = true
     }
     const workspaces = doc.tables?.workspaces
+    const environments = doc.tables?.environments
     if (workspaces !== undefined) {
       for (const [key, workspace] of Object.entries(workspaces)) {
-        if (!Array.isArray(workspace?.sessionIds) || typeof workspace?.path !== 'string') continue
-        const additions = wanted.filter(id => cwdById.get(id) === workspace.path && !workspace.sessionIds.includes(id))
+        if (!Array.isArray(workspace?.sessionIds)) continue
+        let directory = typeof workspace?.path === 'string' && workspace.path !== '' ? workspace.path : undefined
+        if (directory === undefined && typeof workspace?.defaultEnvironmentId === 'string'
+          && workspace.defaultEnvironmentId !== '' && environments !== null && typeof environments === 'object') {
+          const environment = environments[workspace.defaultEnvironmentId]
+          const resources = Array.isArray(environment?.resources) ? environment.resources : []
+          const dir = resources.find(resource => resource !== null && typeof resource === 'object'
+            && resource.kind === 'dir' && typeof resource.path === 'string' && resource.path !== '')
+          if (dir !== undefined) directory = dir.path
+        }
+        if (directory === undefined) continue
+        const additions = wanted.filter(id => cwdById.get(id) === directory && !workspace.sessionIds.includes(id))
         if (additions.length === 0) continue
         workspaces[key] = { ...workspace, sessionIds: [...workspace.sessionIds, ...additions] }
         changed = true
@@ -1414,9 +1426,14 @@ function main() {
   throw new Error(`未知子命令：${args.command}（list / archive / trash / compact / restore / tombstones / forget / purge / ledger）`)
 }
 
-try {
-  main()
-} catch (err) {
-  console.error(`✗ ${String(err instanceof Error ? err.message : err)}`)
-  process.exitCode = 1
+export { restoreBookkeeping }
+
+const invokedAsScript = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (invokedAsScript) {
+  try {
+    main()
+  } catch (err) {
+    console.error(`✗ ${String(err instanceof Error ? err.message : err)}`)
+    process.exitCode = 1
+  }
 }

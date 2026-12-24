@@ -68,11 +68,11 @@ export function peerRange() {
 
 /**
  * engines.dsh 用的**有界区间**：下限＝枚举起点（不硬编码，防「下限写贵了静默
- * 丢老线」），上限 `<0.4.0-0`（`-0` 关键：裸 `<0.4.0` 在 includePrerelease 下
+ * 丢老线」），上限 `<0.5.0-0`（`-0` 关键：裸 `<0.5.0` 在 includePrerelease 下
  * 仍放行 0.4.0-rc.*）。宿主侧判定带 includePrerelease，区间口径安全。
  */
 export function enginesRange() {
-  return `>=${supportedHosts[0]} <0.4.0-0`
+  return `>=${supportedHosts[0]} <0.5.0-0`
 }
 
 /** 已实测宿主细胞：仅供 README 展示 / 矩阵脚本，不再下发给 peer。 */

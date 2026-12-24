@@ -840,14 +840,25 @@ export interface MoveOneResult {
  * @param target - 目标工区行（来自 `readWorkspaceRows`）。
  * @returns 目标路径。
  */
-function entityPathFor(
+export function entityPathFor(
   runtime: StewardRuntime,
   target: ReturnType<typeof readWorkspaceRows>[number],
 ): string {
   try {
-    const entities = runtime.registry()?.list?.()
+    const registry = runtime.registry()
+    const entities = registry?.list?.()
     const entity = entities?.find(item => item.id === target.id)
     if (entity !== undefined && typeof entity.path === 'string' && entity.path !== '') return entity.path
+    if (entity !== undefined) {
+      const environmentId = entity.defaultEnvironmentId
+      const mainDirectory = registry?.environments?.mainDirectory
+      if (typeof environmentId === 'string' && environmentId !== '' && typeof mainDirectory === 'function') {
+        try {
+          const directory = mainDirectory(environmentId)
+          if (typeof directory === 'string' && directory !== '') return directory
+        } catch { /* environment missing → fall back to the workspace row */ }
+      }
+    }
   } catch { /* registry 未挂载/抛错 → 退回工区表原文 */ }
   return target.path
 }

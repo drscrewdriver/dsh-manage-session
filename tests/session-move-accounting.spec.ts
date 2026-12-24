@@ -73,6 +73,42 @@ class FakeEntity implements AccountingEntityFace {
   }
 }
 
+/** v3 entity: no `path` at all; main directory lives on the default environment. */
+class PathlessEntity implements AccountingEntityFace {
+  readonly record: { sessionIds: string[] }
+  readonly defaultEnvironmentId: string
+  attachCalls: string[] = []
+  detachCalls: string[] = []
+  constructor(
+    readonly id: string,
+    defaultEnvironmentId: string,
+    sessionIds: string[],
+    private readonly face: { sessionPaths?: Map<string, string>; headers?: Map<string, Record<string, unknown>> },
+    private readonly expectedPath?: string,
+  ) {
+    this.defaultEnvironmentId = defaultEnvironmentId
+    this.record = { sessionIds: [...sessionIds] }
+  }
+  get sessionIds(): readonly string[] {
+    if (this.expectedPath === undefined || this.face.sessionPaths === undefined) return this.record.sessionIds
+    return this.record.sessionIds.filter(id => this.face.sessionPaths!.get(id) === this.expectedPath)
+  }
+  async attachSession(id: string): Promise<void> {
+    this.attachCalls.push(id)
+    if (this.expectedPath !== undefined) {
+      const header = this.face.headers?.get(id)
+      if (header === undefined || header.cwd !== this.expectedPath) {
+        throw new Error(`cannot attach '${id}': cwd resolves to '${String(header?.cwd)}', expected '${this.expectedPath}'`)
+      }
+    }
+    if (!this.record.sessionIds.includes(id)) this.record.sessionIds = [id, ...this.record.sessionIds]
+  }
+  async detachSession(id: string): Promise<void> {
+    this.detachCalls.push(id)
+    this.record.sessionIds = this.record.sessionIds.filter(entry => entry !== id)
+  }
+}
+
 interface Harness {
   registry: AccountingRegistryFace
   src: FakeEntity
@@ -158,6 +194,33 @@ describe('transferAccounting 主路径', () => {
     expect(rawSessionIds(h.src)).not.toContain(SESSION)
     expect(rawSessionIds(h.other)).not.toContain(SESSION)
     expect(rawSessionIds(h.dst)).toEqual([SESSION])
+  })
+
+  it('v3 无 path 实体：用 target.path 预热，attach/detach 走公开方法并成功', async () => {
+    const face = {
+      sessionPaths: new Map<string, string>([[SESSION, SRC]]),
+      headers: new Map<string, Record<string, unknown>>([[SESSION, { type: 'session', id: SESSION, cwd: SRC }]]),
+    }
+    const src = new PathlessEntity('w-src', 'env-src', [SESSION], face)
+    const dst = new PathlessEntity('w-dst', 'env-dst', [], face, DST)
+    const registry: AccountingRegistryFace = { list: () => [src, dst], sessionPaths: face.sessionPaths, headers: face.headers }
+
+    const res = await transferAccounting({
+      registry,
+      dshHome,
+      sessionId: SESSION,
+      target: { id: 'w-dst', path: DST },
+      header: { type: 'session', id: SESSION, cwd: DST },
+      previousHeader: { type: 'session', id: SESSION, cwd: SRC },
+    })
+    expect(res).toMatchObject({ ok: true, mode: 'host-api', healed: 1 })
+    expect(res.from).toEqual({ workspaceId: 'w-src' })
+    expect(dst.attachCalls).toEqual([SESSION])
+    expect(src.detachCalls).toEqual([SESSION])
+    expect(rawSessionIds(dst)).toEqual([SESSION])
+    expect(rawSessionIds(src)).toEqual([])
+    expect(face.sessionPaths.get(SESSION)).toBe(DST)
+    expect(face.headers.get(SESSION)?.cwd).toBe(DST)
   })
 })
 
