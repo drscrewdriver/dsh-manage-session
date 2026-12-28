@@ -30,13 +30,18 @@ export const supportedHosts = Object.freeze([
   // SESSION_FORMAT_VERSION=4）；rc.3→rc.4 的 packages/client 纯版本号 bump，
   // rc.5 只动 ui-settings-web-search 搜索页文案与 AUTO 项。
   '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5',
-  // 0.3 线（2026-12-13 用户裁定：接受 0.3.0-rc.1，engines 上限抬到 <0.4.0-0）
+  // 0.3 线（2026-12-13 用户裁定：接受 0.3.0-rc.1，engines 上限抬到 <0.5.0-0）
   '0.3.0-rc.1',
   // 2026-12-16 补票 rc.2：闸门 plugin-compatibility.ts blob 2e4ca5736a77 第 14 个
   // 连续 tag 未变，SESSION_FORMAT_VERSION 仍 4、engines.node 未变、工具目录/
   // primitives 导出面/缝表/持久化 event 与 SHA 全部零事实 diff；rc.2 只动了
   // Computer use 转内置（cua-bundle 退役 + 槽 +1）与实验区包路径搬迁。
   '0.3.0-rc.2',
+  // 0.4.0 line: adapted 2026-12-27 (timer std:timer, readBytes, compaction validation, LLM /types)
+  '0.4.0-alpha.1',
+  '0.4.0-alpha.2',
+  '0.4.0-alpha.3',
+  '0.4.0-rc.1',
 ])
 
 /** 开发/类型检查所钉的宿主版本（devDependencies 只钉它）。 */

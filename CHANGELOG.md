@@ -1,4 +1,6 @@
-## 2.1.76-rc.4 (2026-12-24)
+## 2.1.76 (2026-12-28)
+
+**正式版：与 rc.4 同构建转正，成为 npm （2.1.75 → 2.1.76）。** rc.1/rc.2/rc.3 的 tag 仅留在 git 历史，从未上 npm（分别卡在 lockfile、插件清单版本、README 版本门禁），不重用；rc.4 是本线唯一发布过的预发布。
 
 **rc.4：重生成 10 个语言 README 写入当前版本（修复 rc.3 的 prepublishOnly readme:check）；rc.1 lockfile、rc.2 清单滞后、rc.3 README 版本均未发布，不重用。**
 
