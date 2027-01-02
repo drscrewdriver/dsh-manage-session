@@ -42,6 +42,10 @@ export const supportedHosts = Object.freeze([
   '0.4.0-alpha.2',
   '0.4.0-alpha.3',
   '0.4.0-rc.1',
+  // adapted 2027-01-02（0.4.x 线删除链路核实零影响，仅声明面扩展）
+  '0.4.0-rc.2',
+  '0.4.1-alpha.1',
+  '0.4.1-alpha.2',
 ])
 
 /** 开发/类型检查所钉的宿主版本（devDependencies 只钉它）。 */

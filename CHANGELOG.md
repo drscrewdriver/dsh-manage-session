@@ -1,3 +1,12 @@
+## 2.1.77 (2027-01-02)
+
+**0.4.x 线按版本适配：supportedHosts 增补 `0.4.0-rc.2` / `0.4.1-alpha.1` / `0.4.1-alpha.2`，删除链路核实零影响（仅声明面扩展，无运行时代码改动）。**
+
+- 删除链路复核：`provider.ts` / `registry.ts` / `archive-source.ts` 无宿主 fs 写入点，`purge.ts` 直连 node:fs；`IWorkspaces` / `WorkspaceSnapshot` / `WorkspaceBaseline` / `deletingSessionIds` 三类依赖零命中。
+- `session-health-status` 为插件自注册，独立于宿主版本。
+- 声明面由 `scripts/sync-hosts.mjs --write` 回写 package.json / dsh.plugin.json / README 双语，单源仍是 `scripts/hosts.mjs`。
+- 验证：typecheck、vitest 全量、BDD anchors 4/4、hosts-sync 校验 exit 0。
+
 ## 2.1.76 (2026-12-28)
 
 **正式版：与 rc.4 同构建转正，成为 npm `latest` 标签（2.1.75 → 2.1.76）。** rc.1/rc.2/rc.3 的 tag 仅留在 git 历史，从未上 npm（分别卡在 lockfile、插件清单版本、README 版本门禁），不重用；rc.4 是本线唯一发布过的预发布。
